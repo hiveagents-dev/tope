@@ -1,0 +1,9 @@
+{
+  "agent": "addr_test1... (the agent's address or payment key hash)",
+  "approvers": ["addr_test1... (each human who can approve)"],
+  "quorum": 1,
+  "allowanceAda": 10,
+  "tokenAllowances": [],
+  "dailyBudgetAda": 100,
+  "feeCapAda": 3
+}

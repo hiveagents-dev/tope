@@ -150,3 +150,29 @@ describe("account derivation", () => {
     ).toEqual({ lovelace: 5n, [USDM]: 7n });
   });
 });
+
+import { decodePending, encodePending, type PendingPayment } from "./pending.js";
+
+describe("pending payment links", () => {
+  it("round-trips through a URL-safe string", async () => {
+    const p: PendingPayment = {
+      version: 1,
+      wallet: "addr_test1wz",
+      to: "addr_test1qq",
+      assets: [{ unit: "lovelace", quantity: "50000000" }],
+      reason: "over the agent's allowance for ADA",
+      memo: "GPU hours for the Q4 report",
+      createdAt: 1,
+      expiresAt: 2,
+      tx: { kind: "BuiltTx", version: 1, txHash: "ab".repeat(32), built: { x: "y".repeat(5000) } },
+    };
+    const text = await encodePending(p);
+    expect(text).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(text.length).toBeLessThan(1000);
+    expect(await decodePending(text)).toEqual(p);
+  });
+
+  it("refuses anything that is not a pending payment", async () => {
+    await expect(decodePending("not-a-link")).rejects.toThrow();
+  });
+});

@@ -58,3 +58,38 @@ redeem txhash: _install
 
 clean:
     @rm -rf node_modules dist
+
+# --- Tope: an AI agent's wallet with on-chain limits ---------------------------
+# Admin commands use MNEMONIC; `tope-pay` uses AGENT_MNEMONIC. The account is
+# saved to tope.<network>.json (or TOPE_DEPLOYMENT). See ../README.md.
+
+# Create a Tope account from a policy file (see policy.example.json).
+tope-create policy="policy.json": _install
+    npx tsx src/tope/cli.ts create {{policy}}
+
+# Balance, kill switch, today's budget and the agent's allowances.
+tope-status: _install
+    npx tsx src/tope/cli.ts status
+
+# Add <ada> to the account from the admin wallet.
+tope-deposit ada: _install
+    npx tsx src/tope/cli.ts deposit {{ada}}
+
+# The agent pays <ada> to <address>; prints an approval link when a human must co-sign.
+tope-pay address ada *memo: _install
+    npx tsx src/tope/cli.ts pay {{address}} {{ada}} {{memo}}
+
+# The admin co-signs the pending payment behind <link>.
+tope-approve link: _install
+    npx tsx src/tope/cli.ts approve "{{link}}"
+
+# Kill switch: stop the agent from moving anything alone.
+tope-freeze: _install
+    npx tsx src/tope/cli.ts freeze
+
+tope-unfreeze: _install
+    npx tsx src/tope/cli.ts unfreeze
+
+# Close the account; every asset goes back to the admin.
+tope-close: _install
+    npx tsx src/tope/cli.ts close

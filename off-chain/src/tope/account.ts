@@ -302,18 +302,8 @@ export type PayResult = {
   needsApproval: boolean;
   reason: string | null;
   outflow: Outflow;
-};
-
-/** A payment the agent built and signed that waits for approvers. */
-export type PendingPayment = {
-  id: string;
-  to: string;
-  assets: Asset[];
-  reason: string;
-  /** Free text from the agent: what the payment is for. */
-  memo: string;
-  createdAt: number;
-  tx: BuiltTxJSON;
+  /** The validity upper bound (POSIX ms): it must land, approved, by then. */
+  expiresAt: number;
 };
 
 export class TopeAccount {
@@ -428,6 +418,8 @@ export class TopeAccount {
     to: string;
     assets: Asset[];
     approvers?: string[];
+    /** Validity window; longer gives approvers more time. Default 3 min. */
+    ttlMs?: number;
   }): Promise<PayResult> {
     const [walletUtxo, configUtxo, controlUtxo, frozen, now] = await Promise.all([
       this.walletUtxo(),
@@ -459,7 +451,7 @@ export class TopeAccount {
     const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
     const validFrom = now;
     const dayEnd = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
-    const validUntil = Math.min(now + PAYMENT_TTL_MS, dayEnd);
+    const validUntil = Math.min(now + (input.ttlMs ?? PAYMENT_TTL_MS), dayEnd);
     if (this.derived.budgetHash) {
       const entry = datum.spenders.find((s) => s.scriptHash === this.derived.budgetHash);
       const state = entry ? periodState(entry.data) : { period: 0, accSpend: 0 };
@@ -507,6 +499,7 @@ export class TopeAccount {
       needsApproval: decision.required,
       reason: decision.reason,
       outflow,
+      expiresAt: validUntil,
     };
   }
 
