@@ -1,0 +1,24 @@
+# Frontend component (Vite + React): the humans' side of a Tope account
+# Part of tope
+#
+# Runs against preprod by default. Copy .env.example to .env and set
+# VITE_BLOCKFROST_URL to a Demeter (or Blockfrost) preprod endpoint. The
+# account it opens is ../off-chain/tope.<network>.json, copied in as
+# public/tope.json; any other account can be pasted in the page.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+_account:
+    @network=$(grep -s '^VITE_NETWORK=' .env | cut -d= -f2); network=${network:-preprod}; \
+      if [ -f ../off-chain/tope.$network.json ]; then cp ../off-chain/tope.$network.json public/tope.json; fi
+
+# Start the dashboard on http://localhost:5173
+dev: _install _account
+    npx vite --port 5173
+
+build: _install _account
+    npm run --silent build
+
+clean:
+    @rm -rf node_modules dist

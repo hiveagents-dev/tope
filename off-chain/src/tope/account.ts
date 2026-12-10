@@ -120,6 +120,19 @@ export const PAYMENT_TTL_MS = 180_000;
 /** ADA kept in the wallet UTxO next to its NFT and datum. */
 export const WALLET_MIN_LOVELACE = 5_000_000n;
 
+/** A deployment as JSON, bigints written as strings tagged `n`. */
+export function stringifyDeployment(d: TopeDeployment): string {
+  return JSON.stringify(d, (_k, v) => (typeof v === "bigint" ? `${v.toString()}n` : v), 2);
+}
+
+export function parseDeployment(text: string): TopeDeployment {
+  const d = JSON.parse(text, (_k, v) =>
+    typeof v === "string" && /^-?\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v,
+  ) as TopeDeployment;
+  if (d?.version !== 1 || !d.policy || !d.walletSeed) throw new Error("Not a Tope account file");
+  return d;
+}
+
 // ------------------------------------------------------------ derivation
 
 function settingsDeployment(seed: OutRef, adminKeyHash: string): SettingsDeployment {
@@ -361,6 +374,16 @@ export class TopeAccount {
     const utxo = await findSettingsUtxo(this.provider, this.derived.controlRef);
     if (!utxo) throw new Error("Tope control Settings not found");
     return normalizeUtxo(utxo);
+  }
+
+  /** The chain's current time (POSIX ms), from the latest block. */
+  now(): Promise<number> {
+    return chainTime(this.provider);
+  }
+
+  /** Resolve once the chain's time has reached `ms`. */
+  async waitForChainTime(ms: number, pollMs = 5000): Promise<void> {
+    while ((await this.now()) < ms) await new Promise((r) => setTimeout(r, pollMs));
   }
 
   /** Is the kill switch on? */

@@ -23,3 +23,9 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Frontend
+frontend/.env
+frontend/public/tope.json
+# Local devnet logs
+devnet/logs/

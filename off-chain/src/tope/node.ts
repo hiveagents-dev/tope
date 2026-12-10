@@ -10,7 +10,7 @@ import {
   resolveNetwork,
   waitForTx,
 } from "../node.js";
-import type { TopeDeployment } from "./account.js";
+import { parseDeployment, stringifyDeployment, type TopeDeployment } from "./account.js";
 
 // Node-only helpers for Tope: environment, wallets and the deployment file.
 //
@@ -60,21 +60,6 @@ export async function agentWallet(t: TopeEnv): Promise<MeshWallet> {
   const raw = (process.env.AGENT_MNEMONIC ?? "").trim();
   if (!raw) throw new Error("AGENT_MNEMONIC is not set");
   return walletFrom(t, raw.split(/\s+/));
-}
-
-/** JSON with bigints written as strings tagged `n`. */
-export function stringifyDeployment(d: TopeDeployment): string {
-  return JSON.stringify(
-    d,
-    (_k, v) => (typeof v === "bigint" ? `${v.toString()}n` : v),
-    2,
-  );
-}
-
-export function parseDeployment(text: string): TopeDeployment {
-  return JSON.parse(text, (_k, v) =>
-    typeof v === "string" && /^-?\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v,
-  ) as TopeDeployment;
 }
 
 export function loadDeployment(path: string): TopeDeployment {
