@@ -1,0 +1,683 @@
+import {
+  type Asset,
+  type BuiltTx,
+  type BuiltTxJSON,
+  type Data,
+  deserializeAddress,
+  deserializeDatum,
+  type IFetcher,
+  type ISubmitter,
+  type NetworkInput,
+  networkConfig,
+  output,
+  type PartEntry,
+  type PlutusScript,
+  referenceInput,
+  resolveDataHash,
+  resolveScriptHash,
+  toMeshUtxo,
+  TxBuilder,
+  type TxWallet,
+  type UTxO,
+} from "@meshsdk/core";
+import {
+  feeCapScript,
+  launchParts,
+  lovelaceSpendingPeriodLimitScript,
+  SETTINGS_TOKEN_NAME,
+  settingsScript,
+  settingsScriptAddress,
+  smartWalletScript,
+  smartWalletScriptAddress,
+  spendingPeriodStateToData,
+  walletCloseParts,
+  walletConfigToData,
+  walletDatumToData,
+  walletDepositParts,
+  type WalletDatum,
+  walletMintParts,
+  walletSpendParts,
+} from "@contracts-library/meshjs";
+
+import { findSettingsUtxo } from "../contract.js";
+import {
+  chainTime,
+  ProtocolSettings,
+  protocolSettingsData,
+  type SettingsDeployment,
+  settingsParams,
+  settingsRefFor,
+  settingsScriptFor as settingsTypedScriptFor,
+} from "../settings.js";
+import {
+  type Allowance,
+  guardScript,
+  LOVELACE,
+  needsApproval,
+  type Outflow,
+} from "./guard.js";
+
+// A Tope account: a contracts-library smart wallet an AI agent can spend from
+// under a policy. Its pieces, all derived from a `TopeDeployment`:
+//
+//   • the config Settings (contracts-library `settings`, untyped): the wallet's
+//     M-of-N floor. Members are the agent and the approvers, threshold 1, so
+//     the agent can sign on its own and so can any human.
+//   • the control Settings (contracts-library `settings_typed`): the kill
+//     switch, `TopeControl { frozen }`, read by the guard.
+//   • the wallet (contracts-library `smart_wallet`), with three delegated
+//     spender scripts: the Tope guard, the library's `fee_cap`, and optionally
+//     the library's `lovelace_spending_period_limit` as a daily budget.
+//
+// The admin (a human key) owns both Settings and the wallet: it can freeze
+// the agent, change the floor, and close the account, sweeping its funds.
+//
+// Like ../contract.ts this module has no Node-only dependencies, so the
+// dashboard imports it in the browser.
+
+export type TopeProvider = IFetcher & ISubmitter;
+
+/** The rules an account's agent works under. */
+export type TopePolicy = {
+  /** Payment key hash of the AI agent's key. */
+  agentKeyHash: string;
+  /** Payment key hashes of the humans who can approve, freeze and spend. */
+  approvers: string[];
+  /** How many approvers must co-sign a payment that needs approval. */
+  quorum: number;
+  /** What the agent may move per transaction without a human. */
+  allowances: Allowance[];
+  /** Hard cap on ADA leaving the wallet per UTC day, approvals included. */
+  dailyLovelaceBudget?: bigint;
+  /** Maximum fee of any wallet spend. */
+  feeCapLovelace: bigint;
+};
+
+type OutRef = { txHash: string; outputIndex: number };
+
+/** Everything needed to re-derive an account. Persist it as JSON. */
+export type TopeDeployment = {
+  version: 1;
+  networkId: 0 | 1;
+  /** Payment key hash of the human who owns the account. */
+  adminKeyHash: string;
+  /** Hex asset name of the wallet's NFT. */
+  walletTokenName: string;
+  walletSeed: OutRef;
+  configSeed: OutRef;
+  controlSeed: OutRef;
+  policy: TopePolicy;
+};
+
+export const DAY_MS = 86_400_000;
+export const DEFAULT_WALLET_TOKEN_NAME = "746f7065"; // "tope"
+/**
+ * How long a payment stays valid. A pending payment must be approved within
+ * it. It stays short so the upper bound is within the node's time horizon,
+ * which is small on a devnet with short epochs.
+ */
+export const PAYMENT_TTL_MS = 180_000;
+/** ADA kept in the wallet UTxO next to its NFT and datum. */
+export const WALLET_MIN_LOVELACE = 5_000_000n;
+
+// ------------------------------------------------------------ derivation
+
+function settingsDeployment(seed: OutRef, adminKeyHash: string): SettingsDeployment {
+  return { seedUtxo: seed, authKeyHash: adminKeyHash, applyDelay: 0 };
+}
+
+/** The scripts and identifiers of an account. */
+export function deriveAccount(d: TopeDeployment) {
+  const configScript = settingsScript(
+    settingsParams(settingsDeployment(d.configSeed, d.adminKeyHash)),
+  );
+  const configPolicy = resolveScriptHash(configScript.code, configScript.version);
+  const controlRef = settingsRefFor(
+    settingsDeployment(d.controlSeed, d.adminKeyHash),
+    d.networkId,
+  );
+
+  const walletScript = smartWalletScript({
+    seedUtxo: d.walletSeed,
+    settingsPolicy: configPolicy,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+    walletTokenName: d.walletTokenName,
+    admin: { kind: "key", hash: d.adminKeyHash },
+  });
+  const walletHash = resolveScriptHash(walletScript.code, walletScript.version);
+  const wallet = { kind: "script", hash: walletHash } as const;
+
+  const guard = guardScript({
+    walletHash,
+    walletTokenName: d.walletTokenName,
+    controlPolicy: controlRef.policyId,
+    controlTokenName: controlRef.tokenName,
+    approvers: d.policy.approvers,
+    quorum: d.policy.quorum,
+    allowances: d.policy.allowances,
+  });
+  const feeCap = feeCapScript({
+    wallet,
+    walletTokenName: d.walletTokenName,
+    maxFee: Number(d.policy.feeCapLovelace),
+  });
+  const budget =
+    d.policy.dailyLovelaceBudget === undefined
+      ? null
+      : lovelaceSpendingPeriodLimitScript({
+          wallet,
+          walletTokenName: d.walletTokenName,
+          interval: DAY_MS,
+          maxSpend: Number(d.policy.dailyLovelaceBudget),
+        });
+
+  const hash = (s: PlutusScript) => resolveScriptHash(s.code, s.version);
+  const spenderScripts = [guard, feeCap, ...(budget ? [budget] : [])];
+
+  return {
+    configScript,
+    configPolicy,
+    configAddress: settingsScriptAddress(configScript, d.networkId),
+    controlRef,
+    walletScript,
+    walletHash,
+    walletAddress: smartWalletScriptAddress(walletScript, d.networkId),
+    walletUnit: walletHash + d.walletTokenName,
+    guard,
+    guardHash: hash(guard),
+    feeCap,
+    feeCapHash: hash(feeCap),
+    budget,
+    budgetHash: budget ? hash(budget) : null,
+    spenderScripts,
+  };
+}
+
+export type DerivedAccount = ReturnType<typeof deriveAccount>;
+
+/** The wallet datum at creation: every spender with its initial state. */
+export function initialWalletDatum(a: DerivedAccount): WalletDatum {
+  const spenders = [
+    { scriptHash: a.guardHash, data: 0 as Data },
+    { scriptHash: a.feeCapHash, data: 0 as Data },
+  ];
+  if (a.budgetHash) {
+    spenders.push({
+      scriptHash: a.budgetHash,
+      data: spendingPeriodStateToData({ period: 0, accSpend: 0 }),
+    });
+  }
+  return { spenders, depositors: [] };
+}
+
+// --------------------------------------------------------- datum decoding
+
+type PlutusJson = {
+  constructor?: number | bigint;
+  fields?: PlutusJson[];
+  map?: { k: PlutusJson; v: PlutusJson }[];
+  list?: PlutusJson[];
+  int?: number | bigint;
+  bytes?: string;
+};
+
+/** Plutus JSON (as Mesh decodes it) back into Mesh `Data`. */
+function jsonToData(j: PlutusJson): Data {
+  if (j.int !== undefined) return BigInt(j.int);
+  if (j.bytes !== undefined) return j.bytes;
+  if (j.list !== undefined) return j.list.map(jsonToData);
+  if (j.map !== undefined) {
+    return new Map(j.map.map(({ k, v }) => [jsonToData(k), jsonToData(v)]));
+  }
+  if (typeof j.constructor === "number" || typeof j.constructor === "bigint") {
+    return { alternative: Number(j.constructor), fields: (j.fields ?? []).map(jsonToData) };
+  }
+  throw new Error("Unsupported Plutus data");
+}
+
+/** Decode a wallet UTxO's inline datum. */
+export function decodeWalletDatum(datumCbor: string): WalletDatum {
+  const json = deserializeDatum<PlutusJson>(datumCbor);
+  const [spenders, depositors] = json.fields ?? [];
+  const pairs = (m?: PlutusJson) =>
+    (m?.map ?? []).map(({ k, v }) => ({ scriptHash: k.bytes!, data: jsonToData(v) }));
+  return { spenders: pairs(spenders), depositors: pairs(depositors) };
+}
+
+/** The daily budget's `{ period, accSpend }` state, from its `Data`. */
+function periodState(data: Data): { period: number; accSpend: number } {
+  const constr = data as { fields: bigint[] };
+  return { period: Number(constr.fields[0]), accSpend: Number(constr.fields[1]) };
+}
+
+// -------------------------------------------------------------- the value
+
+/** A UTxO's value as a unit → quantity map. */
+export function valueOf(utxo: UTxO): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  for (const { unit, quantity } of utxo.output.amount) {
+    out.set(unit, (out.get(unit) ?? 0n) + BigInt(quantity));
+  }
+  return out;
+}
+
+function toAssets(value: Map<string, bigint>): Asset[] {
+  return [...value.entries()]
+    .filter(([, q]) => q > 0n)
+    .map(([unit, q]) => ({ unit, quantity: q.toString() }));
+}
+
+/** What a payment takes out of the wallet: the outflow the guard measures. */
+export function outflowOf(payment: Asset[]): Outflow {
+  const out: Outflow = {};
+  for (const { unit, quantity } of payment) {
+    out[unit] = (out[unit] ?? 0n) + BigInt(quantity);
+  }
+  return out;
+}
+
+/**
+ * Some indexers (Yaci Store among them) report a `data_hash` for an inline
+ * datum that is not the hash of the datum bytes they return, which Mesh
+ * rightly refuses. For an inline datum the bytes are what scripts see, so
+ * take the hash from them.
+ */
+export function normalizeUtxo(utxo: UTxO): UTxO {
+  const data = utxo.output.plutusData;
+  if (!data) return utxo;
+  return { ...utxo, output: { ...utxo.output, dataHash: resolveDataHash(data, "CBOR") } };
+}
+
+// ------------------------------------------------------------- the account
+
+export type TopeInput = {
+  provider: TopeProvider;
+  network: NetworkInput;
+  deployment: TopeDeployment;
+};
+
+export type PayResult = {
+  built: BuiltTx;
+  /** Whether a human co-signature is required before it can be submitted. */
+  needsApproval: boolean;
+  reason: string | null;
+  outflow: Outflow;
+};
+
+/** A payment the agent built and signed that waits for approvers. */
+export type PendingPayment = {
+  id: string;
+  to: string;
+  assets: Asset[];
+  reason: string;
+  /** Free text from the agent: what the payment is for. */
+  memo: string;
+  createdAt: number;
+  tx: BuiltTxJSON;
+};
+
+export class TopeAccount {
+  readonly deployment: TopeDeployment;
+  readonly derived: DerivedAccount;
+  private readonly provider: TopeProvider;
+  private readonly network: NetworkInput;
+  private readonly builder: TxBuilder;
+
+  constructor(input: TopeInput) {
+    this.deployment = input.deployment;
+    this.provider = input.provider;
+    this.network = input.network;
+    this.derived = deriveAccount(input.deployment);
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
+  }
+
+  get policy(): TopePolicy {
+    return this.deployment.policy;
+  }
+
+  /** The control Settings, driven through the template's Settings bindings. */
+  control(wallet: TxWallet): ProtocolSettings {
+    return new ProtocolSettings({
+      provider: this.provider,
+      wallet,
+      network: this.network,
+      deployment: settingsDeployment(this.deployment.controlSeed, this.deployment.adminKeyHash),
+    });
+  }
+
+  async walletUtxo(): Promise<UTxO> {
+    const utxos = await this.provider.fetchAddressUTxOs(
+      this.derived.walletAddress,
+      this.derived.walletUnit,
+    );
+    const utxo = utxos.find((u) =>
+      u.output.amount.some((a) => a.unit === this.derived.walletUnit),
+    );
+    if (!utxo) throw new Error(`Tope wallet not found at ${this.derived.walletAddress}`);
+    return normalizeUtxo(utxo);
+  }
+
+  async configUtxo(): Promise<UTxO> {
+    const utxo = await findSettingsUtxo(this.provider, {
+      policyId: this.derived.configPolicy,
+      tokenName: SETTINGS_TOKEN_NAME,
+      address: this.derived.configAddress,
+    });
+    if (!utxo) throw new Error("Tope config Settings not found");
+    return normalizeUtxo(utxo);
+  }
+
+  async controlUtxo(): Promise<UTxO> {
+    const utxo = await findSettingsUtxo(this.provider, this.derived.controlRef);
+    if (!utxo) throw new Error("Tope control Settings not found");
+    return normalizeUtxo(utxo);
+  }
+
+  /** Is the kill switch on? */
+  async isFrozen(): Promise<boolean> {
+    const utxo = await this.controlUtxo();
+    const json = deserializeDatum<PlutusJson>(utxo.output.plutusData!);
+    const flag = json.fields?.[0]?.fields?.[0]?.constructor;
+    return Number(flag) === 1;
+  }
+
+  /** Wallet balance, without the NFT. */
+  async balance(): Promise<Asset[]> {
+    const value = valueOf(await this.walletUtxo());
+    value.delete(this.derived.walletUnit);
+    return toAssets(value);
+  }
+
+  /** The daily budget left today, if the account has one. */
+  async budgetLeft(now?: number): Promise<bigint | null> {
+    const { budgetHash } = this.derived;
+    const max = this.policy.dailyLovelaceBudget;
+    if (!budgetHash || max === undefined) return null;
+    const datum = decodeWalletDatum((await this.walletUtxo()).output.plutusData!);
+    const entry = datum.spenders.find((s) => s.scriptHash === budgetHash);
+    const state = entry ? periodState(entry.data) : { period: 0, accSpend: 0 };
+    const t = now ?? (await chainTime(this.provider));
+    const period = (Math.floor(t / DAY_MS) + 1) * DAY_MS;
+    const spent = state.period === period ? BigInt(state.accSpend) : 0n;
+    return max - spent;
+  }
+
+  /** Add funds to the wallet. Anyone may deposit. */
+  async deposit(payer: TxWallet, assets: Asset[]): Promise<BuiltTx> {
+    const walletUtxo = await this.walletUtxo();
+    const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
+    return this.builder.build(
+      walletDepositParts({
+        script: this.derived.walletScript,
+        walletUtxo,
+        datum,
+        deposit: assets,
+      }),
+      { payer },
+    );
+  }
+
+  /**
+   * Build a payment out of the wallet, signed by nobody yet. The agent's
+   * wallet pays the fee and provides collateral; `signers` are the key
+   * hashes the transaction will require (the agent, plus approvers when the
+   * guard needs them).
+   */
+  async buildPayment(input: {
+    payer: TxWallet;
+    to: string;
+    assets: Asset[];
+    approvers?: string[];
+  }): Promise<PayResult> {
+    const [walletUtxo, configUtxo, controlUtxo, frozen, now] = await Promise.all([
+      this.walletUtxo(),
+      this.configUtxo(),
+      this.controlUtxo(),
+      this.isFrozen(),
+      chainTime(this.provider),
+    ]);
+
+    const outflow = outflowOf(input.assets);
+    const decision = needsApproval(outflow, this.policy.allowances, frozen);
+
+    // What stays in the wallet: everything minus the payment. The NFT and
+    // the minimum ADA must stay.
+    const value = valueOf(walletUtxo);
+    for (const [unit, q] of Object.entries(outflow)) {
+      const left = (value.get(unit) ?? 0n) - q;
+      if (left < 0n) throw new Error(`The wallet does not hold enough ${unit}`);
+      value.set(unit, left);
+    }
+    if ((value.get(LOVELACE) ?? 0n) < WALLET_MIN_LOVELACE) {
+      throw new Error(
+        `The wallet must keep at least ${WALLET_MIN_LOVELACE} lovelace next to its NFT`,
+      );
+    }
+
+    // The daily budget state advances with every spend. Both validity bounds
+    // must fall inside the same UTC day.
+    const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
+    const validFrom = now;
+    const dayEnd = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+    const validUntil = Math.min(now + PAYMENT_TTL_MS, dayEnd);
+    if (this.derived.budgetHash) {
+      const entry = datum.spenders.find((s) => s.scriptHash === this.derived.budgetHash);
+      const state = entry ? periodState(entry.data) : { period: 0, accSpend: 0 };
+      const spend = Number(outflow[LOVELACE] ?? 0n);
+      const accSpend = (state.period === dayEnd ? state.accSpend : 0) + spend;
+      const max = Number(this.policy.dailyLovelaceBudget);
+      if (accSpend > max) {
+        throw new Error(
+          `Over the daily budget: ${accSpend} of ${max} lovelace. No approval can lift it; ` +
+            "the admin has to change the policy.",
+        );
+      }
+      for (const s of datum.spenders) {
+        if (s.scriptHash === this.derived.budgetHash) {
+          s.data = spendingPeriodStateToData({ period: dayEnd, accSpend });
+        }
+      }
+    }
+
+    const signers = [this.policy.agentKeyHash];
+    if (decision.required) {
+      const approvers = input.approvers ?? this.policy.approvers.slice(0, this.policy.quorum);
+      for (const a of approvers) if (!signers.includes(a)) signers.push(a);
+    }
+
+    const parts = [
+      ...walletSpendParts({
+        script: this.derived.walletScript,
+        walletUtxo,
+        settingsUtxo: configUtxo,
+        datum,
+        payoutAddress: input.to,
+        payoutAmount: input.assets,
+        changeAmount: toAssets(value),
+        signers,
+        spenderScripts: this.derived.spenderScripts,
+        validFrom,
+        validUntil,
+      }),
+      referenceInput({ utxo: controlUtxo }),
+    ];
+    const built = await this.builder.build(parts, { payer: input.payer });
+    return {
+      built,
+      needsApproval: decision.required,
+      reason: decision.reason,
+      outflow,
+    };
+  }
+
+  /** Restore a pending payment so an approver can sign it. */
+  restore(json: BuiltTxJSON): Promise<BuiltTx> {
+    return this.builder.restore(json);
+  }
+
+  /** The admin closes the account and takes every remaining asset. */
+  async close(admin: TxWallet): Promise<BuiltTx> {
+    return this.builder.build(
+      walletCloseParts({
+        script: this.derived.walletScript,
+        walletTokenName: this.deployment.walletTokenName,
+        walletUtxo: await this.walletUtxo(),
+        admin: { kind: "key", hash: this.deployment.adminKeyHash },
+        deregisterScripts: this.derived.spenderScripts,
+      }),
+      { payer: admin },
+    );
+  }
+}
+
+// ------------------------------------------------------------- creation
+
+/**
+ * `walletMintParts` puts 1.5 ADA next to the wallet NFT, the library's
+ * default, which is below the minimum for a datum holding three spender
+ * scripts. Replace that output (its last part) with one holding
+ * `WALLET_MIN_LOVELACE`, under the same label the mint redeemer points at.
+ */
+function withWalletLovelace(
+  parts: PartEntry[],
+  derived: DerivedAccount,
+  datum: WalletDatum,
+): PartEntry[] {
+  const replaced = parts.slice(0, -1);
+  replaced.push(
+    output({
+      label: "wallet",
+      address: derived.walletAddress,
+      value: { lovelace: WALLET_MIN_LOVELACE, [derived.walletUnit]: 1n },
+      datum: { type: "inline", data: walletDatumToData(datum) },
+    }),
+  );
+  return replaced;
+}
+
+/** The payment key hash behind an address. */
+export function keyHashOf(address: string): string {
+  const { pubKeyHash } = deserializeAddress(address);
+  if (!pubKeyHash) throw new Error(`${address} has no payment key`);
+  return pubKeyHash;
+}
+
+/**
+ * Create an account in three transactions, all paid and signed by the admin:
+ *
+ *   1. launch the config Settings (the wallet's M-of-N floor);
+ *   2. launch the control Settings (the kill switch);
+ *   3. mint the wallet with its spender scripts registered.
+ *
+ * `submit` signs, submits and waits for a built transaction; it lets the
+ * caller choose how (a Node wallet in tests, a browser wallet in the app).
+ */
+export async function createAccount(input: {
+  provider: TopeProvider;
+  network: NetworkInput;
+  admin: TxWallet;
+  policy: TopePolicy;
+  walletTokenName?: string;
+  submit: (built: BuiltTx) => Promise<void>;
+  /** Called after each step, e.g. to save progress. */
+  onStep?: (step: "settings" | "wallet", deployment: Partial<TopeDeployment>) => void;
+}): Promise<TopeDeployment> {
+  const builder = new TxBuilder({ network: input.network, provider: input.provider });
+  const networkId = networkConfig(input.network).networkId === 1 ? 1 : 0;
+  const { utxos, changeAddress } = await builder.readPayer(input.admin);
+  const adminKeyHash = keyHashOf(changeAddress);
+
+  // Three distinct seeds from the admin's UTxOs, largest first: two for the
+  // Settings now, one kept back for the wallet, which the Settings
+  // transaction must not select.
+  const sorted = [...utxos].sort((a, b) =>
+    b.value.lovelace > a.value.lovelace ? 1 : b.value.lovelace < a.value.lovelace ? -1 : 0,
+  );
+  if (sorted.length < 3) {
+    throw new Error("The admin wallet needs at least three UTxOs to seed an account");
+  }
+  const [configSeed, controlSeed, walletSeed] = sorted
+    .slice(0, 3)
+    .map((u) => ({ txHash: u.txHash, outputIndex: u.outputIndex }));
+  const deployment: TopeDeployment = {
+    version: 1,
+    networkId,
+    adminKeyHash,
+    walletTokenName: input.walletTokenName ?? DEFAULT_WALLET_TOKEN_NAME,
+    walletSeed: walletSeed!,
+    configSeed: configSeed!,
+    controlSeed: controlSeed!,
+    policy: input.policy,
+  };
+  const derived = deriveAccount(deployment);
+  const same = (u: { txHash: string; outputIndex: number }, ref: OutRef) =>
+    u.txHash === ref.txHash && u.outputIndex === ref.outputIndex;
+  const seedUtxo = (ref: OutRef) => toMeshUtxo(utxos.find((u) => same(u, ref))!);
+  const admin = { kind: "key", hash: adminKeyHash } as const;
+
+  // 1. The config Settings, then the control Settings: the Settings
+  //    validator accepts one settings NFT minted per transaction. Neither may
+  //    select the seed kept back for the wallet.
+  const members = [...new Set([input.policy.agentKeyHash, ...input.policy.approvers])];
+  const keepSeeds = (u: { txHash: string; outputIndex: number }) =>
+    !same(u, deployment.walletSeed) && !same(u, deployment.controlSeed);
+  await input.submit(
+    await builder.build(
+      launchParts({
+        script: derived.configScript,
+        seedUtxo: seedUtxo(deployment.configSeed),
+        datum: {
+          current: walletConfigToData({ members, threshold: 1 }),
+          next: null,
+          nextApply: null,
+        },
+        applyAuth: admin,
+        networkId,
+      }),
+      { payer: input.admin, canSelect: keepSeeds },
+    ),
+  );
+  const afterConfig = await builder.readPayer(input.admin);
+  const controlSeedUtxo = afterConfig.utxos.find((u) => same(u, deployment.controlSeed));
+  if (!controlSeedUtxo) throw new Error("The control seed was spent before its launch");
+  await input.submit(
+    await builder.build(
+      launchParts({
+        script: settingsTypedScriptFor(settingsDeployment(deployment.controlSeed, adminKeyHash)),
+        seedUtxo: toMeshUtxo(controlSeedUtxo),
+        datum: { current: protocolSettingsData(false), next: null, nextApply: null },
+        applyAuth: admin,
+        networkId,
+      }),
+      { payer: input.admin, canSelect: (u) => !same(u, deployment.walletSeed) },
+    ),
+  );
+  input.onStep?.("settings", deployment);
+
+  // 2. The wallet, with its scripts registered.
+  const fresh = await builder.readPayer(input.admin);
+  const walletSeedUtxo = fresh.utxos.find((u) => same(u, deployment.walletSeed));
+  if (!walletSeedUtxo) {
+    throw new Error("The wallet seed was spent before the wallet could be minted");
+  }
+  const walletTx = await builder.build(
+    withWalletLovelace(
+      walletMintParts({
+        script: derived.walletScript,
+        walletTokenName: deployment.walletTokenName,
+        seedUtxo: toMeshUtxo(walletSeedUtxo),
+        datum: initialWalletDatum(derived),
+        admin,
+        registerScripts: derived.spenderScripts,
+        networkId,
+      }),
+      derived,
+      initialWalletDatum(derived),
+    ),
+    { payer: input.admin },
+  );
+  await input.submit(walletTx);
+  input.onStep?.("wallet", deployment);
+  return deployment;
+}
+
