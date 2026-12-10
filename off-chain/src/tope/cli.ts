@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 
 import { waitForTx, waitUntil } from "../node.js";
-import { createAccount, keyHashOf, type TopePolicy, TopeAccount } from "./account.js";
+import {
+  createAccount,
+  keyHashOf,
+  publishReferenceScripts,
+  type TopeDeployment,
+  type TopePolicy,
+  TopeAccount,
+} from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
 import { decodePending } from "./pending.js";
 import {
@@ -16,6 +23,7 @@ import {
 // Tope from the command line (see the off-chain Justfile):
 //
 //   create <policy.json>     the admin creates an account for the agent
+//   publish-refs             publish the scripts for payments to read by reference
 //   status                   balance, kill switch, budget left
 //   deposit <ada>            the admin adds ADA
 //   pay <address> <ada> [memo...]   the agent pays (prints a link if a human must approve)
@@ -63,6 +71,19 @@ async function main(): Promise<void> {
       deployment: loadDeployment(t.deploymentPath),
     });
 
+  const publishRefs = async (d: TopeDeployment, admin: Awaited<ReturnType<typeof walletFrom>>) => {
+    const withRefs = await publishReferenceScripts({
+      provider: t.provider,
+      network: t.network,
+      admin,
+      deployment: d,
+      submit: submitWith(t, admin),
+    });
+    saveDeployment(t.deploymentPath, withRefs);
+    console.log(`✓ ${Object.keys(withRefs.referenceScripts ?? {}).length} reference scripts published`);
+    return withRefs;
+  };
+
   switch (command) {
     case "create": {
       const file = JSON.parse(readFileSync(args[0] ?? "policy.json", "utf-8")) as PolicyFile;
@@ -79,9 +100,14 @@ async function main(): Promise<void> {
         },
       });
       saveDeployment(t.deploymentPath, deployment);
-      const a = new TopeAccount({ provider: t.provider, network: t.network, deployment });
+      const withRefs = await publishRefs(deployment, admin);
+      const a = new TopeAccount({ provider: t.provider, network: t.network, deployment: withRefs });
       console.log(`Account saved to ${t.deploymentPath}`);
       printIds(a);
+      return;
+    }
+    case "publish-refs": {
+      await publishRefs(loadDeployment(t.deploymentPath), await walletFrom(t));
       return;
     }
     case "status": {

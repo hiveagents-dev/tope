@@ -1,5 +1,9 @@
 import {
   type Asset,
+  guard as guardPart,
+  spend,
+  validity,
+  withdrawal,
   type BuiltTx,
   type BuiltTxJSON,
   type Data,
@@ -36,8 +40,11 @@ import {
   walletDepositParts,
   type WalletDatum,
   walletMintParts,
-  walletSpendParts,
+  walletSpendRedeemer,
+  withdrawalScriptAddress,
 } from "@contracts-library/meshjs";
+
+import { mConStr0 } from "@meshsdk/core";
 
 import { findSettingsUtxo } from "../contract.js";
 import {
@@ -107,6 +114,12 @@ export type TopeDeployment = {
   configSeed: OutRef;
   controlSeed: OutRef;
   policy: TopePolicy;
+  /**
+   * Where each script is published as a reference script, by script hash.
+   * Payments read them by reference instead of carrying ~14 KB of scripts;
+   * one that is gone (spent) falls back to being attached.
+   */
+  referenceScripts?: Record<string, OutRef>;
 };
 
 export const DAY_MS = 86_400_000;
@@ -376,6 +389,23 @@ export class TopeAccount {
     return normalizeUtxo(utxo);
   }
 
+  /** The published reference scripts still on chain, by script hash. */
+  async referenceUtxos(): Promise<Map<string, UTxO>> {
+    const found = new Map<string, UTxO>();
+    const refs = this.deployment.referenceScripts ?? {};
+    await Promise.all(
+      Object.entries(refs).map(async ([hash, ref]) => {
+        try {
+          const [utxo] = await this.provider.fetchUTxOs(ref.txHash, ref.outputIndex);
+          if (utxo?.output.scriptRef) found.set(hash, utxo);
+        } catch {
+          // Gone or unreadable: the script is attached instead.
+        }
+      }),
+    );
+    return found;
+  }
+
   /** The chain's current time (POSIX ms), from the latest block. */
   now(): Promise<number> {
     return chainTime(this.provider);
@@ -500,21 +530,40 @@ export class TopeAccount {
       for (const a of approvers) if (!signers.includes(a)) signers.push(a);
     }
 
-    const parts = [
-      ...walletSpendParts({
-        script: this.derived.walletScript,
-        walletUtxo,
-        settingsUtxo: configUtxo,
-        datum,
-        payoutAddress: input.to,
-        payoutAmount: input.assets,
-        changeAmount: toAssets(value),
-        signers,
-        spenderScripts: this.derived.spenderScripts,
-        validFrom,
-        validUntil,
+    // The library's `walletSpendParts`, with every script read by reference
+    // when the account has published it: the transaction stays far below the
+    // 16 KB limit and the fee drops.
+    const refs = await this.referenceUtxos();
+    const scriptInput = (script: PlutusScript) => {
+      const hash = resolveScriptHash(script.code, script.version);
+      const ref = refs.get(hash);
+      return ref ? { reference: ref, scriptHash: hash } : script;
+    };
+    const parts: PartEntry[] = [
+      signers.map((keyHash) => guardPart.pubKey({ keyHash })),
+      this.derived.spenderScripts.map((script) =>
+        withdrawal.plutus({
+          script: scriptInput(script),
+          redeemer: { data: mConStr0([]) },
+          amount: 0n,
+          rewardAddress: withdrawalScriptAddress(script, this.deployment.networkId),
+        }),
+      ),
+      validity({ from: validFrom, until: validUntil }),
+      spend.plutus({
+        utxo: walletUtxo,
+        script: scriptInput(this.derived.walletScript),
+        redeemer: { data: walletSpendRedeemer() },
       }),
+      referenceInput({ utxo: configUtxo }),
       referenceInput({ utxo: controlUtxo }),
+      output({ address: input.to, value: input.assets }),
+      output({
+        label: "wallet",
+        address: walletUtxo.output.address,
+        value: toAssets(value),
+        datum: { type: "inline", data: walletDatumToData(datum) },
+      }),
     ];
     const built = await this.builder.build(parts, { payer: input.payer });
     return {
@@ -547,6 +596,61 @@ export class TopeAccount {
 }
 
 // ------------------------------------------------------------- creation
+
+/**
+ * ADA an output carrying `script` as a reference script must hold: the
+ * ledger's 4 310 lovelace per byte over the output's size, with margin.
+ */
+export function referenceMinLovelace(script: PlutusScript): bigint {
+  return BigInt(Math.ceil((script.code.length / 2 + 500) * 4310)) + 1_000_000n;
+}
+
+/**
+ * Publish the wallet's scripts as reference scripts, in outputs at the
+ * admin's own address: they stay the admin's (an ordinary wallet spends a
+ * reference-script UTxO only as a last resort), and payments read them
+ * instead of carrying them. Two transactions, to keep each well under the
+ * size limit. Returns the deployment with `referenceScripts` filled in.
+ */
+export async function publishReferenceScripts(input: {
+  provider: TopeProvider;
+  network: NetworkInput;
+  admin: TxWallet;
+  deployment: TopeDeployment;
+  submit: (built: BuiltTx) => Promise<void>;
+}): Promise<TopeDeployment> {
+  const builder = new TxBuilder({ network: input.network, provider: input.provider });
+  const derived = deriveAccount(input.deployment);
+  const { changeAddress } = await builder.readPayer(input.admin);
+  const groups = [
+    [derived.walletScript, derived.feeCap],
+    [derived.guard, ...(derived.budget ? [derived.budget] : [])],
+  ];
+  const referenceScripts: Record<string, OutRef> = { ...(input.deployment.referenceScripts ?? {}) };
+  for (const group of groups) {
+    const built = await builder.build(
+      group.map((script, i) =>
+        output({
+          label: `ref${i}`,
+          address: changeAddress,
+          value: { lovelace: referenceMinLovelace(script) },
+          scriptRef: script,
+        }),
+      ),
+      { payer: input.admin },
+    );
+    await input.submit(built);
+    group.forEach((script, i) => {
+      const out = built.outputs.find((o) => o.label === `ref${i}`);
+      if (!out) throw new Error("Reference script output not found in the built transaction");
+      referenceScripts[resolveScriptHash(script.code, script.version)] = {
+        txHash: built.txHash,
+        outputIndex: out.outputIndex,
+      };
+    });
+  }
+  return { ...input.deployment, referenceScripts };
+}
 
 /**
  * `walletMintParts` puts 1.5 ADA next to the wallet NFT, the library's

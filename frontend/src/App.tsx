@@ -8,6 +8,7 @@ import {
   keyHashOf,
   parseDeployment,
   type PendingPayment,
+  publishReferenceScripts,
   stringifyDeployment,
   TopeAccount,
   type TopeDeployment,
@@ -609,16 +610,25 @@ function CreateView(props: {
         feeCapLovelace: BigInt(Math.round(Number(feeCap) * ADA)),
       };
       let n = 0;
-      const deployment = await createAccount({
+      const submit = async (built: BuiltTx) => {
+        n += 1;
+        setStep(`Sign transaction ${n} of 5 in your wallet…`);
+        await signSubmitWait(built, wallet!);
+      };
+      const created = await createAccount({
         provider: props.provider!,
         network: props.network!,
         admin: wallet!.wallet,
         policy,
-        submit: async (built) => {
-          n += 1;
-          setStep(`Sign transaction ${n} of 3 in your wallet…`);
-          await signSubmitWait(built, wallet!);
-        },
+        submit,
+      });
+      // Payments read the scripts by reference: smaller and cheaper.
+      const deployment = await publishReferenceScripts({
+        provider: props.provider!,
+        network: props.network!,
+        admin: wallet!.wallet,
+        deployment: created,
+        submit,
       });
       setStep(null);
       props.onCreated(deployment);
@@ -632,8 +642,9 @@ function CreateView(props: {
     <section className="stack narrow">
       <h1>New account for an agent</h1>
       <p className="muted">
-        Your connected wallet becomes the admin and pays the setup: three transactions, about 15 ADA
-        held as deposits and minimum balances, refunded when the account is closed.
+        Your connected wallet becomes the admin and pays the setup: five transactions. About 15 ADA is
+        held as deposits and minimum balances, refunded when the account is closed, and about 75 ADA
+        sits in your own wallet as reference scripts, which make every payment about 40% cheaper.
       </p>
       <label>Agent's address (it signs payments with this key)
         <input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="addr_test1…" />

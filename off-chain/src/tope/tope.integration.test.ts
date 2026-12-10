@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "../contract.js";
 import { resolveNetwork, waitForTx, waitUntil } from "../node.js";
-import { createAccount, keyHashOf, type TopePolicy, TopeAccount } from "./account.js";
+import {
+  createAccount,
+  keyHashOf,
+  publishReferenceScripts,
+  type TopePolicy,
+  TopeAccount,
+} from "./account.js";
 
 // End-to-end test of a Tope account on a local devnet (Yaci DevKit), the
 // story the product is built around:
@@ -91,7 +97,16 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
       policy,
       submit: submit(alice.wallet),
     });
-    const account = new TopeAccount({ provider, network, deployment });
+    // Publish the scripts once, so payments read them by reference.
+    const withRefs = await publishReferenceScripts({
+      provider,
+      network,
+      admin: alice.wallet,
+      deployment,
+      submit: submit(alice.wallet),
+    });
+    expect(Object.keys(withRefs.referenceScripts ?? {})).toHaveLength(4);
+    const account = new TopeAccount({ provider, network, deployment: withRefs });
     await submit(alice.wallet)(await account.deposit(alice.wallet, lovelace(500n)));
     expect(await account.isFrozen()).toBe(false);
     expect(await account.budgetLeft()).toBe(100n * ADA);
@@ -99,6 +114,8 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     // 2. Within the allowance: the agent pays alone.
     const small = await account.buildPayment({ payer: agent.wallet, to: vendor.address, assets: lovelace(8n) });
     expect(small.needsApproval).toBe(false);
+    // By reference, the payment is a fraction of the 16 KB limit.
+    expect(small.built.tx.length / 2).toBeLessThan(4000);
     await submit(agent.wallet)(small.built);
     expect(await account.budgetLeft()).toBe(92n * ADA);
 

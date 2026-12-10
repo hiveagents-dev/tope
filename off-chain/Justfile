@@ -67,6 +67,10 @@ clean:
 tope-create policy="policy.json": _install
     npx tsx src/tope/cli.ts create {{policy}}
 
+# Publish the account's scripts as reference scripts (done by tope-create).
+tope-publish-refs: _install
+    npx tsx src/tope/cli.ts publish-refs
+
 # Balance, kill switch, today's budget and the agent's allowances.
 tope-status: _install
     npx tsx src/tope/cli.ts status
