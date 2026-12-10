@@ -1,7 +1,7 @@
 {
   "name": "tope-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for tope — importable as a library",
+  "description": "Tope off-chain library, CLI and MCP server: AI agent wallets on contracts-library smart wallets",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -29,7 +29,7 @@
     "pretypecheck": "npm run bundle-blueprint",
     "typecheck": "tsc --noEmit",
     "prestart": "npm run bundle-blueprint",
-    "start": "tsx src/cli.ts",
+    "start": "tsx src/tope/cli.ts status",
     "pretest": "npm run bundle-blueprint",
     "test": "vitest run --passWithNoTests"
   },

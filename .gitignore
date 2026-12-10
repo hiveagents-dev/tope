@@ -29,3 +29,5 @@ frontend/.env
 frontend/public/tope.json
 # Local devnet logs
 devnet/logs/
+devnet/yaci-cli.history
+on-chain/plutus.json

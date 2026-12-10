@@ -1,12 +1,8 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point: the framework-agnostic core, safe in a browser and in
+// Node. The dashboard imports it from source; the CLI and the MCP server add
+// Node-only helpers from ./tope/node.ts.
 //
-//   import { GiftCardContract, ProtocolSettings } from "tope-off-chain";
-//
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "tope-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
+//   import { TopeAccount, createAccount, pay } from "tope-off-chain";
+export * from "./common.js";
 export * from "./settings.js";
 export * from "./tope/index.js";

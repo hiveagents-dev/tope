@@ -5,7 +5,7 @@ import { type BuiltTx, MeshWallet, type NetworkInput } from "@meshsdk/core";
 import {
   type ChainProvider,
   createProvider,
-  type GiftCardEnv,
+  type ChainEnv,
   loadEnv,
   resolveNetwork,
   waitForTx,
@@ -20,7 +20,7 @@ import { parseDeployment, stringifyDeployment, type TopeDeployment } from "./acc
 //   TOPE_DASHBOARD    dashboard base URL for approval links
 
 export type TopeEnv = {
-  env: GiftCardEnv;
+  env: ChainEnv;
   provider: ChainProvider;
   network: NetworkInput;
   deploymentPath: string;

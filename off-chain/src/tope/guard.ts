@@ -7,7 +7,7 @@ import {
   resolveScriptHash,
 } from "@meshsdk/core";
 
-import { findValidator, type Blueprint } from "../contract.js";
+import { findValidator, type Blueprint } from "../common.js";
 import { bundledBlueprint } from "../blueprint.generated.js";
 
 // Off-chain bindings for the `tope_guard` withdraw-0 spender script

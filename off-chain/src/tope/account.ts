@@ -46,7 +46,7 @@ import {
 
 import { mConStr0 } from "@meshsdk/core";
 
-import { findSettingsUtxo } from "../contract.js";
+import { findSettingsUtxo } from "../common.js";
 import {
   chainTime,
   ProtocolSettings,
@@ -79,7 +79,7 @@ import {
 // The admin (a human key) owns both Settings and the wallet: it can freeze
 // the agent, change the floor, and close the account, sweeping its funds.
 //
-// Like ../contract.ts this module has no Node-only dependencies, so the
+// Like ../settings.ts this module has no Node-only dependencies, so the
 // dashboard imports it in the browser.
 
 export type TopeProvider = IFetcher & ISubmitter;

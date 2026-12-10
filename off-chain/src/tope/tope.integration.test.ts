@@ -4,7 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import { type BuiltTx, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { hasBundledBlueprint } from "../contract.js";
+import { hasBundledBlueprint } from "../common.js";
 import { resolveNetwork, waitForTx, waitUntil } from "../node.js";
 import {
   createAccount,
