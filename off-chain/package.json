@@ -36,7 +36,9 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
-    "dotenv": "^16.4.0"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "dotenv": "^16.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

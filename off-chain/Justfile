@@ -93,3 +93,7 @@ tope-unfreeze: _install
 # Close the account; every asset goes back to the admin.
 tope-close: _install
     npx tsx src/tope/cli.ts close
+
+# Run Tope as an MCP server (stdio) for any MCP client; it holds only AGENT_MNEMONIC.
+tope-mcp: _install
+    npx tsx src/tope/mcp.ts
