@@ -122,9 +122,13 @@ account.
 
 ### Against preprod
 
+The chain provider is whichever key is set; with none, the CLI uses Koios's
+public tier, which needs no key.
+
 1. Copy `off-chain/.env.example` to `off-chain/.env.local` and set
-   `CARDANO_NETWORK=preprod`, `DEMETER_API_KEY`, `MNEMONIC` (the admin) and
-   `AGENT_MNEMONIC` (the agent).
+   `CARDANO_NETWORK=preprod`, `MNEMONIC` (the admin), `AGENT_MNEMONIC` (the
+   agent) and, optionally, `DEMETER_API_KEY`, `BLOCKFROST_PROJECT_ID` or
+   `KOIOS_API_KEY`.
 2. Write a policy (see `off-chain/policy.example.json`) and create the
    account: `just -f off-chain/Justfile tope-create policy.json`.
 3. Fund it: `just -f off-chain/Justfile tope-deposit 100`.
@@ -132,13 +136,25 @@ account.
 
 ### The dashboard
 
+Hosted on preprod: **https://hiveagents-dev.github.io/tope/**
+
+Or locally, with one command:
+
 ```bash
-cp frontend/.env.example frontend/.env    # set VITE_BLOCKFROST_URL (Demeter, preprod)
+cp frontend/.env.example frontend/.env    # optional: a Demeter or Blockfrost preprod key
 just frontend                              # http://localhost:5173
 ```
 
+The provider key comes from `frontend/.env` (`VITE_BLOCKFROST_URL` for
+Demeter's Blockfrost port, `VITE_BLOCKFROST_KEY` for a blockfrost.io project,
+`VITE_KOIOS_API_KEY` for Koios). With none set, the page asks for one and
+keeps it in the browser only, so the hosted build carries no key.
+
 It opens the account in `off-chain/tope.preprod.json`, or any account file
-pasted in. Connect the admin's or an approver's CIP-30 wallet.
+pasted in. Connect the admin's or an approver's CIP-30 wallet (Lace, Eternl,
+…). On test networks it can also keep wallets in the browser, so a demo
+needs no extension: a human wallet, and a test agent that pays from the
+"Play the agent" panel with the same `pay()` the CLI and the MCP server use.
 
 ### The MCP server
 
@@ -179,6 +195,22 @@ account is in [`off-chain/tope.preprod.json`](off-chain/tope.preprod.json).
 | Floor Settings NFT policy id | _pending_ |
 | Kill switch Settings NFT policy id | _pending_ |
 
+## Known limits
+
+- The daily budget is the library's `lovelace_spending_period_limit`: it caps
+  ADA. A token (a stablecoin, say) with a per-payment allowance has no daily
+  cap yet, so an agent could repeat payments under that allowance. Tokens
+  without an allowance, the default, always need the approvers.
+- ContractsLibrary is pre-release and not audited; neither is `tope_guard`.
+- An approval link carries the agent's half-signed transaction; it is valid
+  until the transaction's upper bound (30 minutes by default).
+
+## Pitch
+
+[`pitch/Tope-pitch.pdf`](pitch/Tope-pitch.pdf): the problem, the measured gap
+on Cardano, the revenue model and when it covers its costs. Built from
+`pitch/deck.html` by `python3 pitch/build.py`.
+
 ## Layout
 
 ```
@@ -186,6 +218,7 @@ tope/
 ├── on-chain/      Aiken: tope_guard and its tests (ContractsLibrary v0.2.0)
 ├── off-chain/     MeshJS: the Tope library, CLI and MCP server
 ├── frontend/      Vite + React dashboard
+├── pitch/         The pitch PDF and its source
 ├── devnet/        Yaci DevKit devnet and its smoke test (from cardano-init)
 ├── blueprint/     CIP-57 blueprint, written by the on-chain build
 └── spec/          Protocol specification

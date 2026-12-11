@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tope · pitch</title>
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  :root {
+    --ink: #101418; --ink-2: #1a2026; --line: #2a323a; --paper: #f4f1ea;
+    --muted: #8c969f; --amber: #f2c14e; --green: #5fbf8a; --red: #e5675c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--ink); }
+  body { font-family: "Inter", system-ui, sans-serif; color: var(--paper); font-size: 20px; line-height: 1.4; }
+  section.slide {
+    width: 1280px; height: 720px; padding: 64px 80px 56px; position: relative;
+    page-break-after: always; break-after: page; overflow: hidden; background: var(--ink);
+  }
+  section.slide:last-child { page-break-after: auto; break-after: auto; }
+  .eyebrow { color: var(--amber); text-transform: uppercase; letter-spacing: 0.12em; font-size: 14px; font-weight: 700; margin: 0 0 14px; }
+  h1 { font-size: 64px; line-height: 1.02; letter-spacing: -0.03em; margin: 0 0 20px; font-weight: 800; }
+  h2 { font-size: 40px; line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 28px; font-weight: 750; max-width: 1050px; }
+  h3 { font-size: 17px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 12px; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 26px; color: #d9d4c8; max-width: 960px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 15px; }
+  .mono { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 0.85em; }
+  .foot { position: absolute; left: 80px; right: 80px; bottom: 28px; display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+  .foot .src { max-width: 1000px; }
+  .mark { display: inline-flex; width: 56px; height: 56px; border-radius: 14px; background: var(--amber); align-items: center; justify-content: center; margin-bottom: 28px; }
+  .mark span { display: block; width: 28px; height: 6px; background: var(--ink); border-radius: 3px; position: relative; top: -8px; }
+  .mark span + span { position: absolute; width: 6px; height: 22px; top: auto; margin-top: 10px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .card { background: var(--ink-2); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; }
+  .big { font-size: 44px; font-weight: 800; letter-spacing: -0.02em; color: var(--amber); line-height: 1; margin-bottom: 10px; }
+  ul { margin: 0; padding-left: 22px; }
+  li { margin: 0 0 10px; }
+  .two > ul li { font-size: 22px; margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+  tr.us td { background: rgba(242, 193, 78, 0.08); }
+  .ids td { font-size: 16px; padding: 6px 8px; }
+  .txs li { font-size: 17px; }
+  .flow { display: grid; grid-template-columns: 240px 40px 1fr; gap: 0; align-items: stretch; }
+  .arrow { display: flex; align-items: center; justify-content: center; color: var(--amber); font-size: 30px; }
+  .box { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; background: var(--ink-2); }
+  .box.agent { border-color: var(--amber); }
+  .spenders { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+  .spenders .box { font-size: 16px; }
+  .spenders strong { display: block; color: var(--amber); font-size: 16px; margin-bottom: 4px; }
+  .tag { display: inline-block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
+  .tier { text-align: left; }
+  .tier .price { font-size: 34px; font-weight: 800; color: var(--paper); }
+  .tier .price span { font-size: 16px; color: var(--muted); font-weight: 500; }
+  .bar { height: 14px; background: var(--line); border-radius: 7px; overflow: hidden; margin: 6px 0 4px; }
+  .bar span { display: block; height: 100%; background: var(--amber); }
+  .ok { color: var(--green); font-weight: 700; }
+  .no { color: var(--red); font-weight: 700; }
+</style>
+</head>
+<body>
+
+<!-- 1 -->
+<section class="slide">
+  <div class="mark"><span></span><span></span></div>
+  <p class="eyebrow">Cardano DevX Hackathon 2026 · Business smart accounts</p>
+  <h1>Tope</h1>
+  <p class="lead">Spending limits for AI agents, enforced by Cardano. The agent pays on its own up to limits the
+    ledger checks; past them, a human co-signs from a link. One switch freezes it.</p>
+  <p class="muted" style="margin-top:40px">Hive Agents · Sebastián Redondo (CTO) · github.com/hiveagents-dev/tope</p>
+  <div class="foot"><span>Open source, Apache-2.0</span><span>1</span></div>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <p class="eyebrow">The problem</p>
+  <h2>Agents already hold money. Their limits live in a prompt.</h2>
+  <div class="two">
+    <div class="card">
+      <div class="big">~$150K</div>
+      <p>drained from Grok's Bankr wallet in May 2026 with a crafted reply. No key was stolen and no contract
+        was broken: nothing capped what the agent could send.</p>
+    </div>
+    <div class="card">
+      <div class="big">196M</div>
+      <p>x402 payments across 12 chains by November 2026, most of them worth cents. Nobody can approve
+        each one by hand, so teams hand the agent a key with no ceiling.</p>
+    </div>
+  </div>
+  <p class="lead" style="margin-top:28px">Today the choice is all or nothing: a hot key the agent can empty, or a human who signs everything.</p>
+  <div class="foot"><span class="src">Sources: BeInCrypto, "How AI was tricked into stealing $150,000 from Grok wallet" (2026); Fireblocks, "The agent economy at a glance", x402 data as of 1 Nov 2026.</span><span>2</span></div>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <p class="eyebrow">A measured gap</p>
+  <h2>Other chains sell agent wallets with limits. Cardano has the money but not the wallet.</h2>
+  <div class="two">
+    <ul>
+      <li><strong>Wallets score 50.0/100</strong> in the AlphaGrowth DeFi audit of Cardano (51.3 overall; Ethereum 96.3). The organizers' suggested build: business smart accounts.</li>
+      <li><strong>Masumi</strong>, Cardano's agent network, covers payments, identity and registry; Cardano's docs leave the agent's own wallet to ordinary SDK work.</li>
+    </ul>
+    <ul>
+      <li><strong>Coinbase Agentic Wallets</strong> (Feb 2026) ship spending limits and session caps, on EVM chains and Solana.</li>
+      <li><strong>Crossmint</strong> agent wallets carry programmable spending limits for stablecoin payments.</li>
+      <li><strong>$54.9M</strong> in stablecoins already on Cardano (USDC 65%), the asset agents pay with.</li>
+    </ul>
+  </div>
+  <div class="foot"><span class="src">Sources: alwaystrue.io kickoff (AlphaGrowth audit); developers.cardano.org, Masumi; Coinbase Developer Platform, "Introducing Agentic Wallets"; crossmint.com; DefiLlama, Cardano stablecoins, 6 Dec 2026.</span><span>3</span></div>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <p class="eyebrow">How it works</p>
+  <h2>A ContractsLibrary smart wallet the agent can sign for, with three checks on every spend.</h2>
+  <div class="flow">
+    <div class="box agent">
+      <strong>The agent</strong>
+      <p class="small muted" style="margin-top:6px">Holds its own key. Pays through the MCP server (Claude or any MCP client) or the CLI.</p>
+      <p class="small" style="margin-top:12px"><strong>Past a limit:</strong> it signs its half and sends a link; a human co-signs in the dashboard.</p>
+    </div>
+    <div class="arrow">→</div>
+    <div>
+      <div class="box">
+        <strong>Smart wallet</strong> <span class="tag">ContractsLibrary</span>
+        <span class="small muted"> M-of-N floor: the agent alone is enough to start a spend, then every delegated script must pass.</span>
+      </div>
+      <div class="spenders">
+        <div class="box"><strong>tope_guard</strong> <span class="tag">new</span><br>Per-payment allowance per asset. Above it, or with the kill switch on, a quorum of humans must sign.</div>
+        <div class="box"><strong>Daily budget</strong> <span class="tag">library</span><br>A hard ADA cap per day. Approvals do not lift it.</div>
+        <div class="box"><strong>Fee cap</strong> <span class="tag">library</span><br>The agent cannot burn the wallet in fees.</div>
+      </div>
+      <div class="box" style="margin-top:12px"><strong>Kill switch</strong> <span class="tag">Settings</span>
+        <span class="small muted"> A Settings UTxO the admin flips; the guard reads it as a reference input and fails if it is missing.</span></div>
+    </div>
+  </div>
+  <div class="foot"><span>Scripts are read by reference: a payment is 1,005 bytes and pays a 0.56 ADA fee.</span><span>4</span></div>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <p class="eyebrow">Why teams pick it</p>
+  <h2>The limit is a ledger rule, not a vendor's promise.</h2>
+  <table>
+    <tr><th>Product</th><th>Chains for agent wallets</th><th>Who enforces the limit</th><th>List price</th></tr>
+    <tr><td>Coinbase Agentic Wallets</td><td>EVM chains, Solana</td><td>Coinbase; keys in its enclaves</td><td>$0.005 per wallet operation; a send is two</td></tr>
+    <tr><td>Crossmint agent wallets</td><td>EVM, Solana, Stellar</td><td>Crossmint smart wallets</td><td>$0.01 per monthly active wallet</td></tr>
+    <tr><td>Turnkey policy engine</td><td>Cardano only as raw Ed25519 signing</td><td>Turnkey, inside its enclaves</td><td>$0.10 per signature ($0.05 on Pro)</td></tr>
+    <tr class="us"><td><strong>Tope</strong></td><td class="ok">Cardano</td><td>Cardano validators: open source, no vendor in the path</td><td>Protocol free; cloud from $49/month</td></tr>
+  </table>
+  <p class="small muted" style="margin-top:18px">Self-custody stays with the team: the agent's key, the approvers' keys and the admin's key are theirs. Stop paying us and the wallet keeps working.</p>
+  <div class="foot"><span class="src">Sources: The Block, Coinbase Agentic Wallets launch; Crossmint SDK chain types and pricing (Nov 2026); Turnkey Cardano docs and pricing; Coinbase CDP pricing via startupik (2026).</span><span>5</span></div>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <p class="eyebrow">Built and verified</p>
+  <h2>Live on preprod, tested on a devnet end to end.</h2>
+  <!--LIVE-->
+  <p class="small" style="margin-top:18px"><strong>Tests:</strong> 30 on the guard (4 property tests; forged kill switch, split outputs, repeated signatures, outsiders) · 21 off-chain including the devnet story · <span class="mono">just build &amp;&amp; just test</span> green.</p>
+  <div class="foot"><span>Uses cardano-init and five ContractsLibrary pieces: smart wallet, two Settings, fee cap, period limit.</span><span>6</span></div>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <p class="eyebrow">A real customer</p>
+  <h2>Teams whose agents pay other agents on Cardano.</h2>
+  <div class="two">
+    <div class="card">
+      <h3>Who</h3>
+      <p>Operators selling and buying agent services on Masumi and Sokosumi: <strong>2,158 paying users</strong> in NMKR's case study, with enterprises such as BMW and Generali onboarded.</p>
+      <p>Their agents hold stablecoins and pay per task. Each one is a wallet that needs a ceiling.</p>
+    </div>
+    <div class="card">
+      <h3>Why Tope</h3>
+      <ul>
+        <li>Masumi leaves the agent's wallet to them: Tope is that wallet.</li>
+        <li>Coinbase's agent wallets do not run on Cardano.</li>
+        <li>A multisig kills autonomy; a hot key has no limit.</li>
+        <li>Fits the tools they use: MCP, TypeScript, Mesh.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span class="src">Source: NMKR × Masumi case study (nmkr.io).</span><span>7</span></div>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <p class="eyebrow">Revenue model</p>
+  <h2>Open protocol, paid cloud: subscriptions plus a per-payment fee.</h2>
+  <div class="three">
+    <div class="card tier"><h3>Free</h3><div class="price">$0</div><p class="small">1 agent, 200 payments a month, dashboard and approval links.</p></div>
+    <div class="card tier" style="border-color:var(--amber)"><h3>Team</h3><div class="price">$49<span>/month</span></div><p class="small">10 agents, 5,000 payments a month, then $0.01 each. Approvals in Slack, Telegram or email; policy templates; audit export.</p></div>
+    <div class="card tier"><h3>Enterprise</h3><div class="price">Custom</div><p class="small">SSO, audit retention, SLA, private provider endpoints, help with mainnet audits.</p></div>
+  </div>
+  <p class="small" style="margin-top:22px">$0.01 per payment matches what Coinbase charges for one send ($0.005 × 2 operations) and sits under Turnkey's $0.05–$0.10 per signature. The on-chain fee is paid by the agent's wallet, not by us.</p>
+  <div class="foot"><span>Later: an optional protocol fee output the guard enforces, for marketplaces that route payments.</span><span>8</span></div>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <p class="eyebrow">When it covers its costs</p>
+  <h2>Break-even at about 300 Team accounts.</h2>
+  <div class="two">
+    <table>
+      <tr><th>Monthly cost (assumption)</th><th>USD</th></tr>
+      <tr><td>Two engineers, Buenos Aires</td><td>12,000</td></tr>
+      <tr><td>Infrastructure and chain providers</td><td>500</td></tr>
+      <tr><td>Security audit, amortized over 12 months</td><td>2,500</td></tr>
+      <tr><td><strong>Total</strong></td><td><strong>15,000</strong></td></tr>
+    </table>
+    <div>
+      <p>300 Team accounts × $49 = <strong>$14,700</strong> a month, before usage fees.</p>
+      <p class="muted small">Share of the 2,158 paying Masumi users that 300 represents:</p>
+      <div class="bar"><span style="width:13.9%"></span></div>
+      <p class="small">13.9%</p>
+      <p class="small muted" style="margin-top:16px">Each extra 1,000 paid payments adds $10. One enterprise contract moves the line by dozens of Team accounts.</p>
+    </div>
+  </div>
+  <div class="foot"><span class="src">Costs are our estimates. User count: NMKR × Masumi case study.</span><span>9</span></div>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <p class="eyebrow">Next</p>
+  <h2>From preprod to mainnet in one quarter.</h2>
+  <div class="three">
+    <div class="card"><h3>Q1 2027</h3><ul class="small"><li>External audit of tope_guard</li><li>Mainnet</li><li>Daily budgets for stablecoins (today the daily cap covers ADA; token allowances are per payment)</li></ul></div>
+    <div class="card"><h3>Q2 2027</h3><ul class="small"><li>Masumi payment service and x402 on Cardano</li><li>Tope Cloud beta: approvals in Slack and Telegram</li></ul></div>
+    <div class="card"><h3>Q3 2027</h3><ul class="small"><li>Recipient allow-lists from ContractsLibrary</li><li>Team roles and multi-agent views</li><li>Protocol fee option</li></ul></div>
+  </div>
+  <p class="lead" style="margin-top:34px">Give your agent a wallet with a ceiling.</p>
+  <p class="muted">github.com/hiveagents-dev/tope · hiveagents-dev.github.io/tope</p>
+  <div class="foot"><span>Hive Agents · hiveagents.dev</span><span>10</span></div>
+</section>
+
+</body>
+</html>
