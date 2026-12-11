@@ -54,9 +54,25 @@ export const PROPOSE_TTL_MS = 180_000;
  * local clock can while the next block is pending.
  */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
-  const block = await fetcher.get("blocks/latest");
-  return Number(block.time) * 1000;
+  // Blockfrost-compatible APIs (Blockfrost, Demeter, Yaci) serve the latest
+  // block at `blocks/latest`; Koios serves the chain tip at `tip`.
+  if (!koiosLike.has(fetcher)) {
+    try {
+      const block = await fetcher.get("blocks/latest");
+      if (block && block.time !== undefined) return Number(block.time) * 1000;
+    } catch {
+      // Not a Blockfrost-compatible API: try Koios.
+    }
+  }
+  const tip = await fetcher.get("tip");
+  const head = Array.isArray(tip) ? tip[0] : tip;
+  if (!head || head.block_time === undefined) throw new Error("The provider returned no chain tip");
+  koiosLike.add(fetcher);
+  return Number(head.block_time) * 1000;
 }
+
+/** Fetchers already known to answer `tip` rather than `blocks/latest`. */
+const koiosLike = new WeakSet<IFetcher>();
 
 /**
  * Everything needed to re-derive a Settings instance: its one-shot seed UTxO,

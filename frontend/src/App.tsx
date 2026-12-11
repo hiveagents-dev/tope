@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Asset, BuiltTx, NetworkInput } from "@meshsdk/core";
+import { type Asset, type BuiltTx, type MeshWallet, type NetworkInput, output, TxBuilder } from "@meshsdk/core";
 import {
   createAccount,
   decodePending,
@@ -7,6 +7,7 @@ import {
   describeUnit,
   keyHashOf,
   parseDeployment,
+  pay,
   type PendingPayment,
   publishReferenceScripts,
   stringifyDeployment,
@@ -22,6 +23,7 @@ import {
   explorerTx,
   loadDeployment,
   NETWORK,
+  providerName,
   rememberDeployment,
   resolveNetwork,
   waitForTx,
@@ -30,11 +32,17 @@ import {
   type ConnectedWallet,
   connectCip30,
   connectMnemonic,
+  connectTest,
   installedWallets,
+  saveTestMnemonic,
+  testMnemonic,
 } from "./wallet";
 
 const ADA = 1_000_000;
 const networkId = NETWORK === "mainnet" ? 1 : 0;
+/** Test networks get wallets kept in the browser, so a demo needs no extension. */
+const TEST_NET = NETWORK !== "mainnet";
+const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
 
 function useHashRoute(): string {
   const [hash, setHash] = useState(window.location.hash);
@@ -51,11 +59,36 @@ const adaOf = (lovelace: bigint | number) => `${(Number(lovelace) / ADA).toLocal
 
 let sharedProvider: TopeProvider | null = null;
 
-async function signSubmitWait(built: BuiltTx, wallet: ConnectedWallet): Promise<string> {
+async function signSubmitWait(built: BuiltTx, wallet: ConnectedWallet, watchChange = true): Promise<string> {
   await built.sign({ signers: wallet.wallet as never });
   await built.submit();
-  await waitForTx(sharedProvider!, built.txHash);
+  await waitForTx(sharedProvider!, built.txHash, watchChange ? wallet.address : undefined);
   return built.txHash;
+}
+
+/** ADA held at an address, from the provider. */
+async function adaAt(address: string): Promise<{ lovelace: bigint; utxos: number }> {
+  const utxos = await sharedProvider!.fetchAddressUTxOs(address);
+  let lovelace = 0n;
+  for (const u of utxos) {
+    const l = u.output.amount.find((a) => a.unit === "lovelace");
+    if (l) lovelace += BigInt(l.quantity);
+  }
+  return { lovelace, utxos: utxos.length };
+}
+
+/** Pay ADA from a wallet to a list of addresses, in one transaction. */
+async function sendAda(
+  network: NetworkInput,
+  from: ConnectedWallet,
+  to: { address: string; ada: number }[],
+): Promise<string> {
+  const builder = new TxBuilder({ network, provider: sharedProvider! });
+  const built = await builder.build(
+    to.map((t) => output({ address: t.address, value: { lovelace: BigInt(Math.round(t.ada * ADA)) } })),
+    { payer: from.wallet },
+  );
+  return signSubmitWait(built, from);
 }
 
 // ------------------------------------------------------------------ the app
@@ -77,7 +110,7 @@ export function App() {
 
   useEffect(() => {
     if (!provider) {
-      setFatal("Set VITE_BLOCKFROST_URL in frontend/.env to reach the chain (see .env.example).");
+      setFatal("No chain provider is configured (see frontend/.env.example).");
       return;
     }
     resolveNetwork(provider).then(setNetwork, (e) => setFatal(String(e?.message ?? e)));
@@ -129,14 +162,15 @@ export function App() {
         ) : deployment === undefined ? (
           <p className="muted">Loading…</p>
         ) : account ? (
-          <AccountView account={account} wallet={wallet} onForget={() => useAccount(null)} />
+          <AccountView account={account} network={network!} wallet={wallet} onForget={() => useAccount(null)} />
         ) : (
           <OpenAccount onOpen={useAccount} />
         )}
       </main>
 
       <footer>
-        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces. Built with{" "}
+        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces. Chain data from{" "}
+        {providerName()}. Built with{" "}
         <a href="https://github.com/input-output-hk/cardano-init">cardano-init</a> and{" "}
         <a href="https://github.com/input-output-hk/contracts-library">ContractsLibrary</a>.
       </footer>
@@ -168,7 +202,7 @@ function WalletButton(props: {
       <button onClick={() => setOpen(!open)}>Connect wallet</button>
       {open && (
         <div className="menu">
-          {wallets.length === 0 && NETWORK !== "devnet" && (
+          {wallets.length === 0 && !TEST_NET && (
             <p className="muted">No Cardano wallet found. Install Lace or Eternl.</p>
           )}
           {wallets.map((w) => (
@@ -188,19 +222,36 @@ function WalletButton(props: {
               <img src={w.icon} alt="" width={18} height={18} /> {w.name}
             </button>
           ))}
-          {NETWORK === "devnet" && props.provider && (
+          {TEST_NET && NETWORK !== "devnet" && props.provider && (
+            <button
+              className="ghost row"
+              onClick={async () => {
+                setError(null);
+                try {
+                  props.onWallet(await connectTest("human", props.provider!));
+                  setOpen(false);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                }
+              }}
+            >
+              {testMnemonic("human") ? "This browser's test wallet" : "Create a test wallet in this browser"}
+            </button>
+          )}
+          {TEST_NET && props.provider && (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 try {
-                  props.onWallet(await connectMnemonic(mnemonic, props.provider!));
+                  if (NETWORK !== "devnet") saveTestMnemonic("human", mnemonic);
+                  props.onWallet(await connectMnemonic(mnemonic, props.provider!, NETWORK === "devnet" ? "Devnet wallet" : "Test wallet"));
                   setOpen(false);
                 } catch (err) {
                   setError(err instanceof Error ? err.message : String(err));
                 }
               }}
             >
-              <label className="muted">Devnet wallet (mnemonic)</label>
+              <label className="muted">{NETWORK === "devnet" ? "Devnet wallet (mnemonic)" : "Or import a test wallet (mnemonic)"}</label>
               <textarea value={mnemonic} onChange={(e) => setMnemonic(e.target.value)} rows={3} />
               <button type="submit">Use it</button>
             </form>
@@ -220,7 +271,12 @@ type Snapshot = {
   budgetLeft: bigint | null;
 };
 
-function AccountView(props: { account: TopeAccount; wallet: ConnectedWallet | null; onForget: () => void }) {
+function AccountView(props: {
+  account: TopeAccount;
+  network: NetworkInput;
+  wallet: ConnectedWallet | null;
+  onForget: () => void;
+}) {
   const { account, wallet } = props;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -380,6 +436,10 @@ function AccountView(props: { account: TopeAccount; wallet: ConnectedWallet | nu
         </article>
       </div>
 
+      {TEST_NET && (
+        <AgentDemo account={account} network={props.network} human={wallet} onPaid={refresh} />
+      )}
+
       <article className="card">
         <h3>Who can do what</h3>
         <table>
@@ -449,6 +509,178 @@ function AccountView(props: { account: TopeAccount; wallet: ConnectedWallet | nu
         </div>
       </details>
     </section>
+  );
+}
+
+// ------------------------------------------------------------ agent demo
+
+/**
+ * Test networks only: play the AI agent from this browser. The agent's key is
+ * a test wallet kept here; it pays exactly as the CLI and the MCP server do
+ * (`pay` from the Tope library), so what the chain accepts or refuses here is
+ * what it would accept or refuse from a real agent.
+ */
+function AgentDemo(props: {
+  account: TopeAccount;
+  network: NetworkInput;
+  human: ConnectedWallet | null;
+  onPaid: () => Promise<void>;
+}) {
+  const { account, human } = props;
+  const [agent, setAgent] = useState<(ConnectedWallet & { wallet: MeshWallet }) | null>(null);
+  const [funds, setFunds] = useState<bigint | null>(null);
+  const [to, setTo] = useState("");
+  const [amount, setAmount] = useState("5");
+  const [memo, setMemo] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<
+    | { kind: "paid"; tx: string }
+    | { kind: "approval"; link: string; reason: string }
+    | { kind: "funded"; tx: string }
+    | null
+  >(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!testMnemonic("agent")) return;
+    connectTest("agent", sharedProvider!).then(setAgent, () => setAgent(null));
+  }, []);
+
+  const refreshFunds = useCallback(async () => {
+    if (!agent) return;
+    try {
+      setFunds((await adaAt(agent.address)).lovelace);
+    } catch {
+      setFunds(null);
+    }
+  }, [agent]);
+
+  useEffect(() => {
+    void refreshFunds();
+  }, [refreshFunds]);
+
+  useEffect(() => {
+    if (human && !to) setTo(human.address);
+  }, [human, to]);
+
+  const isAccountAgent = agent?.keyHash === account.policy.agentKeyHash;
+
+  const act = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    setResult(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <article className="card agent-demo">
+      <h3>Play the agent (test network)</h3>
+      <p className="muted small">
+        The agent's key lives in this browser. It pays the way the CLI and the MCP server do: alone
+        within the limits, and with a link for a human past them.
+      </p>
+      {!agent ? (
+        <p className="muted small">No test agent in this browser.</p>
+      ) : !isAccountAgent ? (
+        <p className="banner bad">This account's agent is a different key than this browser's test agent.</p>
+      ) : (
+        <>
+          <table className="kv">
+            <tbody>
+              <tr>
+                <td>Agent</td>
+                <td className="mono">
+                  <a href={explorerAddress(agent.address)} target="_blank" rel="noreferrer">{short(agent.address, 12)}</a>
+                </td>
+              </tr>
+              <tr>
+                <td>Its own ADA (fees)</td>
+                <td>
+                  {funds === null ? "…" : adaOf(funds)}{" "}
+                  {human && (
+                    <button
+                      className="ghost"
+                      disabled={!!busy}
+                      onClick={() =>
+                        act("Sending 20 ADA to the agent", async () => {
+                          const tx = await sendAda(props.network, human, [{ address: agent.address, ada: 20 }]);
+                          setResult({ kind: "funded", tx });
+                          await refreshFunds();
+                        })
+                      }
+                    >
+                      Send it 20 ADA for fees
+                    </button>
+                  )}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="row3">
+            <label>Pay to
+              <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="addr_test1…" />
+            </label>
+            <label>Amount (ADA)
+              <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            </label>
+            <label>Agent's note
+              <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="API credits for task 42" />
+            </label>
+          </div>
+          <button
+            disabled={!!busy || !to || !(Number(amount) > 0)}
+            onClick={() =>
+              act("The agent is paying", async () => {
+                const outcome = await pay({
+                  account,
+                  agent: agent.wallet,
+                  to: to.trim(),
+                  assets: [{ unit: "lovelace", quantity: String(Math.round(Number(amount) * ADA)) }],
+                  memo,
+                  dashboardUrl: window.location.origin + window.location.pathname,
+                  // A devnet cannot place a validity bound far in the future (its
+                  // horizon is a few minutes); public networks can.
+                  approvalTtlMs: NETWORK === "devnet" ? 150_000 : 30 * 60_000,
+                });
+                if (outcome.status === "paid") {
+                  await waitForTx(sharedProvider!, outcome.txHash, agent.address);
+                  setResult({ kind: "paid", tx: outcome.txHash });
+                  await Promise.all([props.onPaid(), refreshFunds()]);
+                } else {
+                  setResult({ kind: "approval", link: outcome.approvalLink, reason: outcome.reason });
+                }
+              })
+            }
+          >
+            {busy ?? "Agent pays"}
+          </button>
+        </>
+      )}
+      {result?.kind === "paid" && (
+        <p className="banner good">
+          Paid by the agent alone, within its limits.{" "}
+          <a href={explorerTx(result.tx)} target="_blank" rel="noreferrer">View transaction</a>
+        </p>
+      )}
+      {result?.kind === "funded" && (
+        <p className="banner good">
+          Sent. <a href={explorerTx(result.tx)} target="_blank" rel="noreferrer">View transaction</a>
+        </p>
+      )}
+      {result?.kind === "approval" && (
+        <p className="banner warn">
+          The agent cannot pay this alone ({result.reason}). It signed its part and asks a human:{" "}
+          <a href={result.link}>open the approval link</a>
+        </p>
+      )}
+      {error && <p className="banner bad">{error}</p>}
+    </article>
   );
 }
 
@@ -559,7 +791,8 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
             onClick={async () => {
               setBusy(true);
               try {
-                setPaid(await signSubmitWait(built!, wallet));
+                // The agent's wallet paid the fee: no change of the approver's to wait for.
+                setPaid(await signSubmitWait(built!, wallet, false));
               } catch (e) {
                 setProblem(e instanceof Error ? e.message : String(e));
               } finally {
@@ -592,10 +825,23 @@ function CreateView(props: {
   const [feeCap, setFeeCap] = useState("3");
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [funds, setFunds] = useState<{ lovelace: bigint; utxos: number } | null>(null);
 
   useEffect(() => {
     if (wallet && !approvers) setApprovers(wallet.address);
   }, [wallet, approvers]);
+
+  useEffect(() => {
+    if (!wallet || !props.provider) return;
+    let live = true;
+    const read = () => adaAt(wallet.address).then((f) => live && setFunds(f), () => undefined);
+    void read();
+    const id = setInterval(read, 15_000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [wallet, props.provider]);
 
   const submit = async () => {
     setError(null);
@@ -610,9 +856,28 @@ function CreateView(props: {
         feeCapLovelace: BigInt(Math.round(Number(feeCap) * ADA)),
       };
       let n = 0;
-      const submit = async (built: BuiltTx) => {
+      const sign = (what: string) => {
         n += 1;
-        setStep(`Sign transaction ${n} of 5 in your wallet…`);
+        setStep(`Transaction ${n}: ${what}…`);
+      };
+      // The account is seeded from three distinct UTxOs of the admin's. A
+      // fresh test wallet (one faucet UTxO) is split first, and the agent
+      // gets a little ADA for its fees when its address was typed here.
+      const have = await adaAt(wallet!.address);
+      const outs = have.utxos < 4 ? [0, 1, 2].map(() => ({ address: wallet!.address, ada: 40 })) : [];
+      if (agent.startsWith("addr") && (await adaAt(agent.trim())).lovelace < 10n * BigInt(ADA)) {
+        outs.push({ address: agent.trim(), ada: 20 });
+      }
+      if (outs.length > 0) {
+        sign("preparing your wallet's UTxOs and the agent's fee money");
+        await sendAda(props.network!, wallet!, outs);
+        // Let every cached read of the wallet's UTxOs expire before the
+        // account's transactions pick their seeds from them.
+        setStep("Waiting for the chain to settle…");
+        await new Promise((r) => setTimeout(r, 12_000));
+      }
+      const submit = async (built: BuiltTx) => {
+        sign(n < 4 ? "creating the account" : "publishing the reference scripts");
         await signSubmitWait(built, wallet!);
       };
       const created = await createAccount({
@@ -638,17 +903,46 @@ function CreateView(props: {
     }
   };
 
+  const tooPoor = funds !== null && funds.lovelace < 150n * BigInt(ADA);
+
   return (
     <section className="stack narrow">
       <h1>New account for an agent</h1>
       <p className="muted">
-        Your connected wallet becomes the admin and pays the setup: five transactions. About 15 ADA is
-        held as deposits and minimum balances, refunded when the account is closed, and about 75 ADA
-        sits in your own wallet as reference scripts, which make every payment about 40% cheaper.
+        Your connected wallet becomes the admin and pays the setup: five transactions (six for a
+        fresh wallet). About 15 ADA is held as deposits and minimum balances, refunded when the
+        account is closed, and about 75 ADA sits in your own wallet as reference scripts, which make
+        every payment about 40% cheaper.
       </p>
+      {wallet && (
+        <p className="wallet-info small">
+          <span>Admin: <span className="mono">{short(wallet.address, 12)}</span></span>
+          <span>{funds ? `${adaOf(funds.lovelace)} in ${funds.utxos} UTxO${funds.utxos === 1 ? "" : "s"}` : "…"}</span>
+          {TEST_NET && tooPoor && (
+            <span>
+              Needs about 150 test ADA: <a href={FAUCET} target="_blank" rel="noreferrer">get them from the faucet</a>{" "}
+              (network: preprod) for this address.
+            </span>
+          )}
+        </p>
+      )}
       <label>Agent's address (it signs payments with this key)
         <input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="addr_test1…" />
       </label>
+      {TEST_NET && props.provider && (
+        <button
+          className="ghost"
+          onClick={async () => {
+            try {
+              setAgent((await connectTest("agent", props.provider!)).address);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+            }
+          }}
+        >
+          Use a test agent kept in this browser
+        </button>
+      )}
       <label>Approvers (addresses, comma separated)
         <input value={approvers} onChange={(e) => setApprovers(e.target.value)} />
       </label>
@@ -663,10 +957,10 @@ function CreateView(props: {
           <input value={feeCap} onChange={(e) => setFeeCap(e.target.value)} inputMode="decimal" />
         </label>
       </div>
-      <button disabled={!wallet || !agent || !!step || !props.network} onClick={submit}>
+      <button disabled={!wallet || !agent || !!step || !props.network || tooPoor} onClick={submit}>
         {step ?? "Create account"}
       </button>
-      {!wallet && <p className="muted small">Connect the admin's wallet first. It needs at least three UTxOs.</p>}
+      {!wallet && <p className="muted small">Connect the admin's wallet first.</p>}
       {error && <p className="banner bad">{error}</p>}
     </section>
   );

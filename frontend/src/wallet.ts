@@ -53,8 +53,12 @@ export async function connectCip30(id: string, expectedNetworkId: number): Promi
   return { name: entry.name, address, keyHash: keyHashOf(address), wallet: api as unknown as TxWallet };
 }
 
-/** Devnet only: a wallet from a mnemonic typed into the page. */
-export async function connectMnemonic(words: string, provider: TopeProvider): Promise<ConnectedWallet> {
+/** A wallet from a mnemonic: a devnet key, or a test wallet kept in this browser. */
+export async function connectMnemonic(
+  words: string,
+  provider: TopeProvider,
+  name = "Devnet wallet",
+): Promise<ConnectedWallet & { wallet: MeshWallet }> {
   const wallet = new MeshWallet({
     networkId: 0,
     fetcher: provider,
@@ -63,5 +67,40 @@ export async function connectMnemonic(words: string, provider: TopeProvider): Pr
   });
   await wallet.init();
   const address = await wallet.getChangeAddress();
-  return { name: "Devnet wallet", address, keyHash: keyHashOf(address), wallet };
+  return { name, address, keyHash: keyHashOf(address), wallet };
+}
+
+// Test networks only: wallets whose keys live in this browser's storage, so a
+// demo needs no wallet extension. "human" stands for the account's admin and
+// approver; "agent" for the AI agent. Never for real funds.
+
+export type TestRole = "human" | "agent";
+
+const testKey = (role: TestRole) => `tope.testwallet.${role}`;
+
+export function testMnemonic(role: TestRole, create = false): string | null {
+  try {
+    const saved = localStorage.getItem(testKey(role));
+    if (saved) return saved;
+    if (!create) return null;
+    const words = (MeshWallet.brew() as string[]).join(" ");
+    localStorage.setItem(testKey(role), words);
+    return words;
+  } catch {
+    return null;
+  }
+}
+
+export function saveTestMnemonic(role: TestRole, words: string): void {
+  try {
+    localStorage.setItem(testKey(role), words.trim().split(/\s+/).join(" "));
+  } catch {
+    // Not persisted; the session still works.
+  }
+}
+
+export async function connectTest(role: TestRole, provider: TopeProvider) {
+  const words = testMnemonic(role, true);
+  if (!words) throw new Error("This browser cannot keep a test wallet (storage is blocked)");
+  return connectMnemonic(words, provider, role === "agent" ? "Test agent" : "Test wallet");
 }

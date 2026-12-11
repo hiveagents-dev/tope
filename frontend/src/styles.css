@@ -98,6 +98,8 @@ tr:first-child td { border-top: none; }
 .banner { margin: 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); }
 .banner.bad { border-color: var(--red); background: rgba(229, 103, 92, 0.08); }
 .banner.good { border-color: var(--green); background: rgba(95, 191, 138, 0.08); color: var(--paper); }
+.banner.warn { border-color: var(--amber, #d9a441); background: rgba(217, 164, 65, 0.08); color: var(--paper); }
+.wallet-info { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
 
 @media (max-width: 640px) {
   .row3 { grid-template-columns: 1fr; }
