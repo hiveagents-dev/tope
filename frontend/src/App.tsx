@@ -23,8 +23,10 @@ import {
   explorerTx,
   loadDeployment,
   NETWORK,
+  providerConfigured,
   providerName,
   rememberDeployment,
+  setStoredProvider,
   resolveNetwork,
   waitForTx,
 } from "./chain";
@@ -138,6 +140,11 @@ export function App() {
           Tope
         </a>
         <span className="net">{NETWORK}</span>
+        {NETWORK !== "devnet" && (
+          <a href="#/provider" className="muted small" title="Change the chain provider">
+            {providerConfigured() ? providerName() : "No provider"}
+          </a>
+        )}
         <nav>
           <a href="#/" className={route === "/" ? "on" : ""}>Account</a>
           <a href="#/create" className={route === "/create" ? "on" : ""}>New account</a>
@@ -147,7 +154,9 @@ export function App() {
 
       <main>
         {fatal && <p className="banner bad">{fatal}</p>}
-        {route.startsWith("/approve/") ? (
+        {route === "/provider" || !providerConfigured() ? (
+          <ProviderSetup />
+        ) : route.startsWith("/approve/") ? (
           <ApproveView code={route.slice("/approve/".length)} account={account} wallet={wallet} />
         ) : route === "/create" ? (
           <CreateView
@@ -175,6 +184,42 @@ export function App() {
         <a href="https://github.com/input-output-hk/contracts-library">ContractsLibrary</a>.
       </footer>
     </div>
+  );
+}
+
+// -------------------------------------------------------------- provider
+
+/** Ask for a chain provider key, kept in this browser only. */
+function ProviderSetup() {
+  const [value, setValue] = useState("");
+  const save = (v: string) => {
+    setStoredProvider(v);
+    window.location.hash = "#/";
+    window.location.reload();
+  };
+  return (
+    <section className="stack narrow">
+      <h1>Connect to {NETWORK}</h1>
+      <p className="muted">
+        The dashboard reads the chain through a provider of your choice. Its key stays in this
+        browser; nothing is sent anywhere else.
+      </p>
+      <label>Demeter Blockfrost URL (key included) or a Blockfrost project id
+        <input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={`https://<key>.cardano-${NETWORK}.blockfrost-m1.demeter.run/api/v0`}
+        />
+      </label>
+      <div className="inline">
+        <button disabled={!value.trim()} onClick={() => save(value)}>Use it</button>
+        <button className="ghost" onClick={() => save("koios")}>Try Koios (no key)</button>
+      </div>
+      <p className="muted small">
+        Free keys: <a href="https://console.demeter.run" target="_blank" rel="noreferrer">Demeter</a>{" "}
+        (Blockfrost port, {NETWORK}).
+      </p>
+    </section>
   );
 }
 

@@ -21,25 +21,66 @@ export const NETWORK = (import.meta.env.VITE_NETWORK ?? "preprod") as
   | "mainnet"
   | "devnet";
 
+// A provider key can also be given at runtime, kept in this browser only, so a
+// hosted build carries no key: the dashboard asks for one when it has none.
+const PROVIDER_KEY = "tope.provider";
+
+/** What the user pasted: a Blockfrost-compatible URL with its key, or a project id. */
+export function storedProvider(): string | null {
+  try {
+    return localStorage.getItem(PROVIDER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredProvider(value: string | null): void {
+  try {
+    if (value) localStorage.setItem(PROVIDER_KEY, value.trim());
+    else localStorage.removeItem(PROVIDER_KEY);
+  } catch {
+    // Not persisted; the session still works.
+  }
+}
+
+function fromBuild(): { url?: string; projectId?: string; koiosKey?: string } {
+  return {
+    url: (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim() || undefined,
+    projectId: (import.meta.env.VITE_BLOCKFROST_KEY ?? "").trim() || undefined,
+    koiosKey: (import.meta.env.VITE_KOIOS_API_KEY ?? "").trim() || undefined,
+  };
+}
+
+/** True when the dashboard knows how to reach the chain without asking. */
+export function providerConfigured(): boolean {
+  if (NETWORK === "devnet") return true;
+  const b = fromBuild();
+  return Boolean(storedProvider() || b.url || b.projectId || b.koiosKey);
+}
+
 export function createProvider(): TopeProvider {
   if (NETWORK === "devnet") {
     return new YaciProvider(import.meta.env.VITE_INDEXER_URL ?? "http://localhost:8080/api/v1/");
   }
-  const url = (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim();
-  if (url) return new BlockfrostProvider(url);
-  const projectId = (import.meta.env.VITE_BLOCKFROST_KEY ?? "").trim();
-  if (projectId) return new BlockfrostProvider(projectId);
-  const koiosKey = (import.meta.env.VITE_KOIOS_API_KEY ?? "").trim();
+  const stored = storedProvider();
+  if (stored === "koios") return new KoiosProvider(NETWORK === "mainnet" ? "api" : NETWORK);
+  if (stored) return new BlockfrostProvider(stored);
+  const b = fromBuild();
+  if (b.url) return new BlockfrostProvider(b.url);
+  if (b.projectId) return new BlockfrostProvider(b.projectId);
   const sub = NETWORK === "mainnet" ? "api" : NETWORK;
-  return koiosKey ? new KoiosProvider(sub, koiosKey) : new KoiosProvider(sub);
+  return b.koiosKey ? new KoiosProvider(sub, b.koiosKey) : new KoiosProvider(sub);
 }
 
 /** Which provider the dashboard talks to, for the footer. */
 export function providerName(): string {
   if (NETWORK === "devnet") return "Yaci devnet";
-  if ((import.meta.env.VITE_BLOCKFROST_URL ?? "").trim()) return "Blockfrost API";
-  if ((import.meta.env.VITE_BLOCKFROST_KEY ?? "").trim()) return "Blockfrost";
-  return "Koios";
+  const stored = storedProvider();
+  const b = fromBuild();
+  const v = stored ?? b.url ?? b.projectId ?? "koios";
+  if (v === "koios") return "Koios";
+  if (v.includes("demeter.run")) return "Demeter";
+  return "Blockfrost";
 }
 
 /** A public network by name; a devnet from its latest block, 1 s slots. */
