@@ -124,3 +124,22 @@ export function meshFacilitatorSigner(
   }
   return signer;
 }
+
+/**
+ * The facilitator's reward-account lookup through the same Mesh provider
+ * (`accounts/{stake_address}` on a Blockfrost-compatible API).
+ */
+export function meshRewardAccount(provider: IFetcher) {
+  return async (stakeAddress: string): Promise<{ registered: boolean; withdrawable: bigint }> => {
+    let body: { active?: boolean; withdrawable_amount?: string } | undefined;
+    try {
+      body = await provider.get(`accounts/${stakeAddress}`);
+    } catch (error) {
+      const status = (error as { status?: number; response?: { status?: number } }).status ??
+        (error as { response?: { status?: number } }).response?.status;
+      if (status === 404) return { registered: false, withdrawable: 0n };
+      throw error;
+    }
+    return { registered: body?.active !== false, withdrawable: BigInt(body?.withdrawable_amount ?? "0") };
+  };
+}

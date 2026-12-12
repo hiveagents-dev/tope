@@ -57,6 +57,9 @@ export async function buyWithX402(input: {
   } catch {
     txHash = attempt.txHash;
   }
+  // The seller's facilitator broadcast the payment, not this process: wait for
+  // it and drop cached UTxOs before the agent builds anything else.
+  if (txHash) await input.account.awaitTx(txHash);
   return { status: "paid", httpStatus: res.status, body, txHash, attempt };
 }
 

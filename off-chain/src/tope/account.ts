@@ -1,4 +1,5 @@
 import {
+  CachedFetcher,
   type Asset,
   guard as guardPart,
   spend,
@@ -414,6 +415,25 @@ export class TopeAccount {
   /** The chain's current time (POSIX ms), from the latest block. */
   now(): Promise<number> {
     return chainTime(this.provider);
+  }
+
+  /**
+   * Wait until a transaction someone else submitted (an x402 facilitator, an
+   * approver) is on chain, then drop Mesh's cached UTxOs so the next build
+   * does not spend what it spent.
+   */
+  async awaitTx(txHash: string, timeoutMs = 90_000, pollMs = 2500): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        await this.provider.fetchTxInfo(txHash);
+        break;
+      } catch {
+        if (Date.now() > deadline) throw new Error(`Transaction ${txHash} was not seen on chain in time`);
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+    }
+    CachedFetcher.wrap(this.provider).clearVolatile();
   }
 
   /** Resolve once the chain's time has reached `ms`. */

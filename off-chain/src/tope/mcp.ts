@@ -5,6 +5,7 @@ import { z } from "zod";
 import { TopeAccount } from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
 import { needsApproval, payeeOf } from "./guard.js";
+import { runHarnessTool } from "./harness.js";
 import { agentWallet, loadDeployment, loadTopeEnv } from "./node.js";
 
 // Tope as an MCP server: any MCP-capable agent (Claude, an OpenAI or a
@@ -171,6 +172,21 @@ async function main(): Promise<void> {
         return text({ txHash, onChain: false });
       }
     },
+  );
+
+  server.registerTool(
+    "tope_buy",
+    {
+      title: "Buy from a paid API (x402)",
+      description:
+        "Fetch a URL. If the seller answers 402 Payment Required (x402 on Cardano), pay the price from the " +
+        "agent's Tope wallet and return the data. A purchase the agent may not make alone (over its " +
+        "allowance, to a payee off its list, or while frozen) is refused with the reason; nothing is signed.",
+      inputSchema: { url: z.string().url().describe("The API URL") },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ url }) =>
+      text(await runHarnessTool({ account, agent, dashboardUrl: t.dashboardUrl, approvalTtlMs }, "tope_buy", { url })),
   );
 
   await server.connect(new StdioServerTransport());
