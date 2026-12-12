@@ -14,6 +14,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "@tope": fileURLToPath(new URL("../off-chain/src/index.ts", import.meta.url)),
+      // Library files under ../off-chain resolve packages from there; the
+      // polyfill shims the plugin injects into them live here.
+      ...Object.fromEntries(
+        ["buffer", "global", "process"].map((shim) => [
+          `vite-plugin-node-polyfills/shims/${shim}`,
+          fileURLToPath(new URL(`./node_modules/vite-plugin-node-polyfills/shims/${shim}`, import.meta.url)),
+        ]),
+      ),
     },
     dedupe: [
       "@meshsdk/core",
