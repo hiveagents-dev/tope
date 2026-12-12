@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "networkId": 0,
+  "adminKeyHash": "9220659eaa8edbfb9b97d55416416141d1387f27a3ef8da85aa15487",
+  "walletTokenName": "746f7065",
+  "walletSeed": {
+    "txHash": "53e4c8e72d8aca6ab024464fc34327fe6558a61c5e9d8383fbd97cfb7f037e19",
+    "outputIndex": 0
+  },
+  "configSeed": {
+    "txHash": "5ca71f1886647a41060b5a717453234da99c26478315c14375639b42d640f85d",
+    "outputIndex": 1
+  },
+  "controlSeed": {
+    "txHash": "886544df599d6b0efa40e4443bab9d7f50c1af8971b7f0ec2b3e46c2a705df16",
+    "outputIndex": 2
+  },
+  "policy": {
+    "agentKeyHash": "804dc00eca0126b99dedced702c3f8b3035828130eb925137e914c6f",
+    "approvers": [
+      "9220659eaa8edbfb9b97d55416416141d1387f27a3ef8da85aa15487"
+    ],
+    "quorum": 1,
+    "allowances": [
+      {
+        "unit": "lovelace",
+        "max": "10000000n"
+      }
+    ],
+    "payees": [
+      {
+        "kind": "key",
+        "hash": "9220659eaa8edbfb9b97d55416416141d1387f27a3ef8da85aa15487"
+      }
+    ],
+    "dailyLovelaceBudget": "100000000n",
+    "feeCapLovelace": "3000000n"
+  },
+  "referenceScripts": {
+    "0ffa9722261de629ed730bf618ef689e5f7e2cc4c4a3d5a91d26f5fa": {
+      "txHash": "26911bcf0ca7e5a9deca9621de4629db0a976655e9fe042d8b166604d7b89148",
+      "outputIndex": 0
+    },
+    "559d659c64717b8d996c91cbb826af73f6a776308c86787a289a7dee": {
+      "txHash": "26911bcf0ca7e5a9deca9621de4629db0a976655e9fe042d8b166604d7b89148",
+      "outputIndex": 1
+    },
+    "33892101d4dd09a2a7c7fb741d31136eee68d61b273441f75b0aad9f": {
+      "txHash": "1d4814ec6b22362c7006e1efbb3cf4da454145be3dae0b75617b7d1344a08075",
+      "outputIndex": 0
+    },
+    "cad58ac854d77c868fd129112561333e2e7bed61cbea16c5b9f0751a": {
+      "txHash": "1d4814ec6b22362c7006e1efbb3cf4da454145be3dae0b75617b7d1344a08075",
+      "outputIndex": 1
+    }
+  }
+}
