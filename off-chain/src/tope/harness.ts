@@ -66,7 +66,7 @@ export const HARNESS_TOOLS: ToolSpec[] = [
     name: "tope_pay",
     description:
       "Pay ADA from the agent's Tope wallet. Within the agent's limits it is paid at once. Otherwise it is NOT " +
-      "paid: the result has an approval link for a human, and the payment goes through only if they co-sign. " +
+      "paid: the harness sends a human an approval link, and the payment goes through only if they co-sign. " +
       "Always say what the payment is for in `memo`; the approver reads it. Do not retry a payment that needs approval.",
     input_schema: {
       type: "object",
@@ -150,7 +150,7 @@ export async function runHarnessTool(
               reason: outcome.reason,
               approvalLink: outcome.approvalLink,
               expiresAt: new Date(outcome.expiresAt).toISOString(),
-              next: "Give the approval link to a human approver. Do not retry the payment.",
+              next: "A human approver has the link. Do not retry the payment.",
             };
       }
 
@@ -262,11 +262,22 @@ export async function runAgent(input: {
       const scenario = extra.find((t) => t.name === call.name);
       const result = scenario ? await scenario.run(call.input) : await runHarnessTool(input.ctx, call.name, call.input);
       emit({ kind: "tool", name: call.name, input: call.input, result });
-      results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result) });
+      results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(forModel(result)) });
     }
     messages.push({ role: "user", content: results });
   }
   return { messages, events };
+}
+
+/**
+ * What the model reads of a tool result. An approval link carries the whole
+ * transaction (several kilobytes); the harness delivers it to the humans, so
+ * the model gets a short note instead of copying it into its report.
+ */
+export function forModel(result: unknown): unknown {
+  if (!result || typeof result !== "object" || !("approvalLink" in result)) return result;
+  const { approvalLink: _link, ...rest } = result as Record<string, unknown>;
+  return { ...rest, approval: "the harness delivered an approval link to the human approvers" };
 }
 
 /**
