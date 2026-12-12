@@ -101,7 +101,8 @@ reference scripts at the admin's own address, and payments read them:
 | Payment size | 15,081 bytes | 1,005 bytes |
 | Fee (devnet) | 0.96 ADA | 0.56 ADA |
 
-A reference that disappears falls back to the attached script.
+On preprod, the agent's 5 ADA payment below weighed 1,114 bytes and paid a
+0.55 ADA fee. A reference that disappears falls back to the attached script.
 
 ## Run it
 
