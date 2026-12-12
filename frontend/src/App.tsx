@@ -688,7 +688,7 @@ function AgentDemo(props: {
                   to: to.trim(),
                   assets: [{ unit: "lovelace", quantity: String(Math.round(Number(amount) * ADA)) }],
                   memo,
-                  dashboardUrl: window.location.origin + window.location.pathname,
+                  dashboardUrl: window.location.origin + window.location.pathname.replace(/index\.html$/, ""),
                   // A devnet cannot place a validity bound far in the future (its
                   // horizon is a few minutes); public networks can.
                   approvalTtlMs: NETWORK === "devnet" ? 150_000 : 30 * 60_000,
