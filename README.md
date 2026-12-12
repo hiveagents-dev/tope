@@ -35,7 +35,8 @@ Agents and humans use it through an **MCP server**, a **CLI**, and a **web
 dashboard** where the agent runs live on preprod.
 
 - Site: **https://hiveagents-dev.github.io/tope/**
-- Run the agent: **https://hiveagents-dev.github.io/tope/app/#/agent**
+- Watch Claude's recorded run (no key, no wallet): **https://hiveagents-dev.github.io/tope/app/#/replay**
+- Run the agent live: **https://hiveagents-dev.github.io/tope/app/#/agent** (from the browser that opened the account, with your own Anthropic key)
 
 ## Team
 

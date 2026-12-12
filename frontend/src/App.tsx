@@ -32,6 +32,7 @@ import {
   waitForTx,
 } from "./chain";
 import { AgentView } from "./AgentView";
+import { ReplayView } from "./ReplayView";
 import {
   type ConnectedWallet,
   connectCip30,
@@ -150,14 +151,17 @@ export function App() {
         <nav>
           <a href="#/" className={route === "/" ? "on" : ""}>Account</a>
           <a href="#/agent" className={route === "/agent" ? "on" : ""}>Agent</a>
+          <a href="#/replay" className={route === "/replay" ? "on" : ""}>Recorded run</a>
           <a href="#/create" className={route === "/create" ? "on" : ""}>New account</a>
         </nav>
         <WalletButton wallet={wallet} onWallet={setWallet} provider={provider} />
       </header>
 
       <main>
-        {fatal && <p className="banner bad">{fatal}</p>}
-        {route === "/provider" || !providerConfigured() ? (
+        {fatal && route !== "/replay" && <p className="banner bad">{fatal}</p>}
+        {route === "/replay" ? (
+          <ReplayView />
+        ) : route === "/provider" || !providerConfigured() ? (
           <ProviderSetup />
         ) : route.startsWith("/approve/") ? (
           <ApproveView code={route.slice("/approve/".length)} account={account} wallet={wallet} />
@@ -183,8 +187,8 @@ export function App() {
       </main>
 
       <footer>
-        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces. Chain data from{" "}
-        {providerName()}. Built with{" "}
+        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces.{" "}
+        {providerConfigured() ? `Chain data from ${providerName()}. ` : ""}Built with{" "}
         <a href="https://github.com/input-output-hk/cardano-init">cardano-init</a> and{" "}
         <a href="https://github.com/input-output-hk/contracts-library">ContractsLibrary</a>.
       </footer>

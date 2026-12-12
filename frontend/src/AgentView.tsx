@@ -184,7 +184,10 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
         <article className="card">
           <h3>The agent</h3>
           {!agent ? (
-            <p className="banner bad">No test agent key in this browser. Create the account from this browser first.</p>
+            <p className="banner bad">
+              This account's agent key lives in the browser that opened it, so the live run works only there.{" "}
+              <a href="#/replay">Watch Claude's recorded run</a>, or <a href="#/create">open your own account</a>.
+            </p>
           ) : !isAccountAgent ? (
             <p className="banner bad">This account's agent is a different key than this browser's test agent.</p>
           ) : (
@@ -270,8 +273,60 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
   );
 }
 
-function EventView({ event }: { event: AgentEvent }) {
-  if (event.kind === "say") return <p className="say">{event.text}</p>;
+/** Addresses and hashes, shortened for reading. */
+const shorten = (v: unknown): unknown =>
+  typeof v === "string" && /^(addr|stake)[a-z_]*1[0-9a-z]{40,}$/.test(v)
+    ? `${v.slice(0, 16)}…${v.slice(-6)}`
+    : Array.isArray(v)
+      ? v.map(shorten)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorten(x)]))
+        : v;
+
+/** The model's report: paragraphs, "- " bullets, **bold** and `code`. */
+function Report({ text }: { text: string }) {
+  const inline = (line: string) =>
+    line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
+      part.startsWith("**") ? (
+        <strong key={i}>{part.slice(2, -2)}</strong>
+      ) : part.startsWith("`") ? (
+        <code key={i} className="mono">{part.slice(1, -1)}</code>
+      ) : (
+        part
+      ),
+    );
+  const blocks = text.split(/\n\s*\n/);
+  return (
+    <div className="say">
+      {blocks.map((block, i) => {
+        const lines = block.split("\n").filter((l) => l.trim());
+        if (lines.every((l) => /^\s*- /.test(l))) {
+          return (
+            <ul key={i}>
+              {lines.map((l, j) => (
+                <li key={j}>{inline(l.replace(/^\s*- /, ""))}</li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <div key={i} className="para">
+            {lines.map((l, j) =>
+              /^\s*- /.test(l) ? (
+                <div key={j} className="bullet">• {inline(l.replace(/^\s*- /, ""))}</div>
+              ) : (
+                <div key={j}>{inline(l)}</div>
+              ),
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function EventView({ event }: { event: AgentEvent }) {
+  if (event.kind === "say") return <Report text={event.text} />;
   if (event.kind === "done") return <p className="muted small">Done after {event.steps} model turns.</p>;
   if (event.kind === "error") return <p className="bad">Model error: {event.error}</p>;
   const r = (event.result ?? {}) as Record<string, unknown>;
@@ -281,11 +336,12 @@ function EventView({ event }: { event: AgentEvent }) {
   return (
     <div>
       <code className="tool">
-        {event.name}({Object.keys(event.input).length ? JSON.stringify(event.input) : ""})
+        {event.name}({Object.keys(event.input).length ? JSON.stringify(shorten(event.input)) : ""})
       </code>
       {status && <span className={`pill ${tone}`}>{status.replace(/_/g, " ")}</span>}
       {typeof r.reason === "string" && <span className="muted small"> {r.reason}</span>}
       {typeof r.detail === "string" && <div className="muted small">{r.detail}</div>}
+      {typeof r.error === "string" && <div className="muted small">{r.error}</div>}
       {typeof r.txHash === "string" && status === "paid" && (
         <div className="small">
           <a href={explorerTx(r.txHash)} target="_blank" rel="noreferrer">
@@ -299,7 +355,7 @@ function EventView({ event }: { event: AgentEvent }) {
         </div>
       )}
       {status === null && (
-        <pre className="small muted">{JSON.stringify(event.result, null, 1).slice(0, 600)}</pre>
+        <pre className="small muted">{JSON.stringify(shorten(event.result), null, 1).slice(0, 900)}</pre>
       )}
       {status === "paid" && r.data !== undefined && (
         <pre className="small muted">{JSON.stringify(r.data)}</pre>
