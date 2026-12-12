@@ -134,7 +134,7 @@ export function App() {
   return (
     <div className="shell">
       <header className="top">
-        <a href="#/" className="brand">
+        <a href={import.meta.env.BASE_URL.replace(/app\/$/, "")} className="brand" title="About Tope">
           <span className="mark" aria-hidden>
             <span />
             <span />

@@ -97,7 +97,7 @@
     </div>
   </div>
   <p class="lead" style="margin-top:28px">Today the choice is all or nothing: a hot key the agent can empty, or a human who signs everything.</p>
-  <div class="foot"><span class="src">Sources: BeInCrypto and Cointelegraph on the Grok/Bankr exploit (May 2026); Cointelegraph and the builder's post-mortem on Lobstar Wilde (Feb 2026); Fireblocks, "The agent economy at a glance", x402 data as of 1 Nov 2026.</span><span>2</span></div>
+  <div class="foot"><span class="src">Sources: BeInCrypto and Cointelegraph on the Grok/Bankr exploit (May 2026); Cointelegraph and a published incident analysis on Lobstar Wilde (Feb 2026); Fireblocks, "The agent economy at a glance", x402 data as of 1 Nov 2026.</span><span>2</span></div>
 </section>
 
 <!-- 3 -->
@@ -152,9 +152,9 @@
 <!-- 6 -->
 <section class="slide">
   <p class="eyebrow">Built and verified</p>
-  <h2>Live on preprod, tested on a devnet end to end.</h2>
+  <h2>Live on preprod, with Claude at the wheel. Tested on a devnet end to end.</h2>
   <!--LIVE-->
-  <p class="small" style="margin-top:18px"><strong>Tests:</strong> 39 on the guard (5 property tests; forged kill switch, split outputs, the agent routing funds to itself, repeated signatures, outsiders) · 26 off-chain including the devnet story · <span class="mono">just build &amp;&amp; just test</span> green.</p>
+  <p class="small" style="margin-top:18px"><strong>Tests:</strong> 41 on the guard, 5 of them property tests; 19 of 19 mutants of the guard killed; 40 off-chain, with devnet end-to-end runs of the account, of x402 and of the agent; <span class="mono">just build &amp;&amp; just test</span> green.</p>
   <div class="foot"><span>Uses cardano-init and five ContractsLibrary pieces: smart wallet, two Settings, fee cap, period limit.</span><span>6</span></div>
 </section>
 

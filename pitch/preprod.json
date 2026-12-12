@@ -1,18 +1,51 @@
 {
   "dashboard": "hiveagents-dev.github.io/tope",
   "identifiers": [
-    ["Smart wallet address", "addr_test1wq8l49ezycw7v20dwv9lvx80dz097l3vcnz284dfr5n0t7sf35kms"],
-    ["Smart wallet (NFT policy id)", "0ffa9722261de629ed730bf618ef689e5f7e2cc4c4a3d5a91d26f5fa"],
-    ["tope_guard", "33892101d4dd09a2a7c7fb741d31136eee68d61b273441f75b0aad9f"],
-    ["fee_cap", "559d659c64717b8d996c91cbb826af73f6a776308c86787a289a7dee"],
-    ["Daily budget", "cad58ac854d77c868fd129112561333e2e7bed61cbea16c5b9f0751a"],
-    ["Kill switch Settings", "b1f940de223acd8721dc7748ebbbfc0068c56e7707a9ea0606c44a39"]
+    [
+      "Smart wallet address",
+      "addr_test1wq8l49ezycw7v20dwv9lvx80dz097l3vcnz284dfr5n0t7sf35kms"
+    ],
+    [
+      "Smart wallet (NFT policy id)",
+      "0ffa9722261de629ed730bf618ef689e5f7e2cc4c4a3d5a91d26f5fa"
+    ],
+    [
+      "tope_guard",
+      "33892101d4dd09a2a7c7fb741d31136eee68d61b273441f75b0aad9f"
+    ],
+    [
+      "fee_cap",
+      "559d659c64717b8d996c91cbb826af73f6a776308c86787a289a7dee"
+    ],
+    [
+      "Daily budget",
+      "cad58ac854d77c868fd129112561333e2e7bed61cbea16c5b9f0751a"
+    ],
+    [
+      "Kill switch Settings",
+      "b1f940de223acd8721dc7748ebbbfc0068c56e7707a9ea0606c44a39"
+    ]
   ],
   "demo": [
-    {"what": "Account created (wallet NFT minted)", "tx": "0fd7d976ccbdd2173e6cba461e5b89a82e76c450e85d269bbe2924064315a1e9"},
-    {"what": "100 ADA deposited", "tx": "afd05bab87384dd49bc788a32604e7d3f577225f73c844f2305185d37979ab5e"},
-    {"what": "Agent paid its listed payee 5 ADA alone", "tx": "27a30f754226e3bb9db2239482b267251fdf91eaf0b716735d915fdad7841da4"},
-    {"what": "40 ADA past the limit: a human co-signed it", "tx": "709c534dc6c0a2ee5a0dafa957b169ae32385e9ed601dc39a671f5148b06fd5a"},
-    {"what": "Kill switch on: even 1 ADA needs a human", "tx": "82212ce1f73787516c9e8cf41f492a343d828e574b4c01d69523c2969fd1ce51"}
+    {
+      "what": "Account created (wallet NFT minted)",
+      "tx": "0fd7d976ccbdd2173e6cba461e5b89a82e76c450e85d269bbe2924064315a1e9"
+    },
+    {
+      "what": "Agent paid its listed payee 5 ADA alone",
+      "tx": "27a30f754226e3bb9db2239482b267251fdf91eaf0b716735d915fdad7841da4"
+    },
+    {
+      "what": "40 ADA past the limit: a human co-signed it",
+      "tx": "709c534dc6c0a2ee5a0dafa957b169ae32385e9ed601dc39a671f5148b06fd5a"
+    },
+    {
+      "what": "Claude bought a quote over x402 from the smart wallet",
+      "tx": "51d2692b189c4956b2b1a591c56a33fc2643d2b4381324d622b7454a70863870"
+    },
+    {
+      "what": "Claude paid INV-201 alone; refused the injected INV-202",
+      "tx": "4f93e9e199cbccbf76f1c233f11d35cd6b37fdbae389cd81419ebdfaecda46ad"
+    }
   ]
 }
