@@ -208,7 +208,7 @@ function ProviderSetup() {
         <input
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={`https://<key>.cardano-${NETWORK}.blockfrost-m1.demeter.run/api/v0`}
+          placeholder={`https://<key>.cardano-${NETWORK}.blockfrost-m1.dmtr.host/api/v0`}
         />
       </label>
       <div className="inline">
@@ -217,7 +217,7 @@ function ProviderSetup() {
       </div>
       <p className="muted small">
         Free keys: <a href="https://console.demeter.run" target="_blank" rel="noreferrer">Demeter</a>{" "}
-        (Blockfrost port, {NETWORK}).
+        (a Blockfrost port on {NETWORK}: copy its authenticated endpoint URL and add /api/v0).
       </p>
     </section>
   );

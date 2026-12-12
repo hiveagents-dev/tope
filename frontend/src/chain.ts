@@ -79,7 +79,7 @@ export function providerName(): string {
   const b = fromBuild();
   const v = stored ?? b.url ?? b.projectId ?? "koios";
   if (v === "koios") return "Koios";
-  if (v.includes("demeter.run")) return "Demeter";
+  if (v.includes("demeter.run") || v.includes("dmtr.host")) return "Demeter";
   return "Blockfrost";
 }
 
