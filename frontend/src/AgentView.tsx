@@ -97,7 +97,7 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
     const m: Model =
       mode === "claude" ? anthropicModel({ apiKey: apiKey.trim(), model }) : scriptedModel(naivePlan(DATA_URL));
     try {
-      await runAgent({
+      const { messages } = await runAgent({
         model: m,
         ctx,
         system: scenario.system,
@@ -120,6 +120,8 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
           }
         },
       });
+      const w = window as unknown as { __topeTranscript?: Record<string, unknown> };
+      if (w.__topeTranscript) w.__topeTranscript.messages = messages;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

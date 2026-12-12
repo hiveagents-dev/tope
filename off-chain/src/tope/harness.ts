@@ -288,7 +288,7 @@ export function anthropicModel(options: {
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true",
       },
-      body: JSON.stringify({ model: options.model, max_tokens: options.maxTokens ?? 1500, system, tools, messages }),
+      body: JSON.stringify({ model: options.model, max_tokens: options.maxTokens ?? 8000, system, tools, messages }),
     });
     const body = (await res.json()) as ModelReply & { error?: { message?: string } };
     if (!res.ok) throw new Error(body.error?.message ?? `Anthropic API: HTTP ${res.status}`);
