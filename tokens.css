@@ -1,0 +1,21 @@
+/* Tope's design tokens, shared by the site (site/index.html) and the dashboard (frontend/). */
+:root {
+  --fog: #e9edf1;        /* page */
+  --paper: #f7f9fb;      /* raised surfaces */
+  --white: #ffffff;      /* cards */
+  --ink: #0f1b2d;        /* text, primary actions */
+  --ink-2: #24344a;      /* secondary text on light */
+  --slate: #556579;      /* muted text */
+  --rule: #c9d2dc;       /* lines */
+  --cap: #d99a00;        /* the limit: Tope's accent */
+  --cap-soft: #f6e3b0;
+  --cap-ink: #6b4c00;    /* accent text on light */
+  --paid: #1f7a52;
+  --paid-soft: #dcefe5;
+  --stop: #b93a2e;
+  --stop-soft: #f6dcd8;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 16px;
+}
