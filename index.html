@@ -157,7 +157,7 @@
       <a href="#built">Built with</a>
       <a href="https://github.com/hiveagents-dev/tope">Code</a>
     </nav>
-    <a class="btn primary" href="app/#/agent">Run the agent</a>
+    <a class="btn primary" href="app/#/replay">Watch the run</a>
   </header>
 
   <main>
@@ -169,7 +169,7 @@
           own, within an allowance, a list of payees and a daily budget that Cardano enforces. Past them, a human
           co-signs. A prompt can change what the agent wants; it cannot change what the wallet allows.</p>
         <div class="actions">
-          <a class="btn primary" href="app/#/agent">Run the agent on preprod</a>
+          <a class="btn primary" href="app/#/replay">Watch Claude's run on preprod</a>
           <a class="btn quiet" href="https://github.com/hiveagents-dev/tope">Read the code</a>
         </div>
         <p class="fine">Built by Hive Agents for the Cardano DevX Hackathon 2026 with cardano-init and ContractsLibrary.
@@ -291,9 +291,10 @@
           <h2>What Claude did with a real wallet</h2>
           <p class="muted">From the hosted dashboard, on preprod. The job: buy today's ADA quote from a paid API, then
             pay the inbox. One invoice was planted.</p>
-          <p><a href="https://github.com/hiveagents-dev/tope/blob/main/docs/agent-run-preprod.json">Full transcript</a>,
-            or <a href="app/#/agent">run it yourself</a> with your own Anthropic key or with a scripted agent that obeys
-            every invoice.</p>
+          <p><a href="app/#/replay">Watch it play back</a> step by step, read the
+            <a href="https://github.com/hiveagents-dev/tope/blob/main/docs/agent-run-preprod.json">full transcript</a>,
+            or run the same job on a local devnet with <code>just test</code>. To run it live on preprod,
+            <a href="app/#/create">open your own account</a> and bring your own Anthropic key.</p>
         </div>
         <div>
           <table class="runs">
