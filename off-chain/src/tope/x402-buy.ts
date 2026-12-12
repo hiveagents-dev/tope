@@ -72,6 +72,8 @@ function findRefusal(error: unknown): X402PaymentRefused | undefined {
 }
 
 function describeFailure(res: Response, text: string): string {
+  const refusal = res.headers.get("x-tope-facilitator-refusal");
+  if (refusal) return refusal;
   const header = res.headers.get("payment-required") ?? res.headers.get("PAYMENT-REQUIRED");
   if (header) {
     try {

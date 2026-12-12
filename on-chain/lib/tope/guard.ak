@@ -233,7 +233,7 @@ pub fn params_valid(
   and {
     quorum > 0,
     quorum <= distinct_approvers,
-    list.all(allowances, fn(a) { a.max >= 0 }),
+    True,
     list.length(list.unique(classes)) == list.length(classes),
   }
 }

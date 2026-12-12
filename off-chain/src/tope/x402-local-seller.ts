@@ -19,6 +19,9 @@ import type { Network, SupportedResponse } from "@x402/core/types";
 // from a static page: the payment is verified and broadcast by the official
 // facilitator code, through the page's own chain provider.
 
+/** Header on a 402 carrying the facilitator's refusal message. */
+export const REFUSAL_HEADER = "x-tope-facilitator-refusal";
+
 export type SellerHandler = (url: URL) => unknown | Promise<unknown>;
 
 export type LocalSellerOptions = {
@@ -71,7 +74,19 @@ export function localSellerFetch(origin: string, options: LocalSellerOptions): t
       mimeType: "application/json",
     },
   };
-  const resourceServer = new x402ResourceServer(localFacilitator(network, options.signer)).register(
+  // Keep the facilitator's last refusal, so the 402 can say why (the x402
+  // response carries only the reason code).
+  const facilitator = localFacilitator(network, options.signer);
+  const refusal: { last?: string } = {};
+  const reporting: FacilitatorClient = {
+    ...facilitator,
+    verify: async (payload, requirements) => {
+      const v = await facilitator.verify(payload, requirements);
+      if (!v.isValid) refusal.last = [v.invalidReason, v.invalidMessage].filter(Boolean).join(": ");
+      return v;
+    },
+  };
+  const resourceServer = new x402ResourceServer(reporting).register(
     network,
     new CardanoServer(),
   );
@@ -113,8 +128,15 @@ export function localSellerFetch(origin: string, options: LocalSellerOptions): t
     ready ??= http.initialize();
     await ready;
 
+    refusal.last = undefined;
     const result = await http.processHTTPRequest(context);
-    if (result.type === "payment-error") return toResponse(result.response);
+    if (result.type === "payment-error") {
+      const why = refusal.last as string | undefined;
+      const detail: Record<string, string> = why
+        ? { [REFUSAL_HEADER]: why.replace(/[^\x20-\x7e]/g, "?").slice(0, 500) }
+        : {};
+      return toResponse(result.response, detail);
+    }
     if (result.type === "no-payment-required") return Response.json(await handler(url));
 
     // Paid and verified: run the handler, then settle before answering.
