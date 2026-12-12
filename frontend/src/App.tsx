@@ -31,6 +31,7 @@ import {
   resolveNetwork,
   waitForTx,
 } from "./chain";
+import { AgentView } from "./AgentView";
 import {
   type ConnectedWallet,
   connectCip30,
@@ -148,6 +149,7 @@ export function App() {
         )}
         <nav>
           <a href="#/" className={route === "/" ? "on" : ""}>Account</a>
+          <a href="#/agent" className={route === "/agent" ? "on" : ""}>Agent</a>
           <a href="#/create" className={route === "/create" ? "on" : ""}>New account</a>
         </nav>
         <WalletButton wallet={wallet} onWallet={setWallet} provider={provider} />
@@ -159,6 +161,8 @@ export function App() {
           <ProviderSetup />
         ) : route.startsWith("/approve/") ? (
           <ApproveView code={route.slice("/approve/".length)} account={account} wallet={wallet} />
+        ) : route === "/agent" ? (
+          <AgentView account={account} provider={provider} />
         ) : route === "/create" ? (
           <CreateView
             provider={provider}
