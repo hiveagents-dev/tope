@@ -8,7 +8,6 @@ import {
   type HarnessContext,
   localSellerFetch,
   meshFacilitatorSigner,
-  meshRewardAccount,
   type Model,
   naivePlan,
   runAgent,
@@ -82,7 +81,10 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
     const seller = localSellerFetch(DATA_URL, {
       payTo: vendor,
       priceLovelace: 1_000_000n,
-      signer: acceptZeroWithdrawals(meshFacilitatorSigner(provider), { rewardAccount: meshRewardAccount(provider) }),
+      // No reward-account lookup here: Demeter's Blockfrost API does not report
+      // registered script stake credentials. The ledger checks registration
+      // at broadcast, and the seller answers only once the payment settled.
+      signer: acceptZeroWithdrawals(meshFacilitatorSigner(provider)),
     });
     const ctx: HarnessContext = {
       account,
