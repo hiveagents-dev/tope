@@ -1,7 +1,7 @@
 import type { Asset, MeshWallet } from "@meshsdk/core";
 
 import type { TopeAccount } from "./account.js";
-import { describeUnit, LOVELACE, needsApproval } from "./guard.js";
+import { describeUnit, LOVELACE, needsApproval, payeeOf } from "./guard.js";
 import { approvalLink, type PendingPayment } from "./pending.js";
 
 // What an AI agent does with a Tope account, shared by the CLI and the MCP
@@ -46,6 +46,7 @@ export async function pay(input: {
     Object.fromEntries(input.assets.map((a) => [a.unit, BigInt(a.quantity)])),
     account.policy.allowances,
     await account.isFrozen(),
+    { to: payeeOf(input.to), payees: account.policy.payees },
   );
   const result = await account.buildPayment({
     payer: input.agent,

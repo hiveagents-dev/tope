@@ -1,6 +1,7 @@
 import {
   applyParamsToScript,
   type Data,
+  deserializeAddress,
   mConStr0,
   mConStr1,
   type PlutusScript,
@@ -25,6 +26,26 @@ export const LOVELACE = "lovelace";
  */
 export type Allowance = { unit: string; max: bigint };
 
+/**
+ * Someone the agent may pay on its own, by payment credential: a key hash or
+ * a script hash (a merchant's escrow contract, say). Staking parts are not
+ * compared.
+ */
+export type Payee = { kind: "key" | "script"; hash: string };
+
+/** The payee behind an address (its payment credential). */
+export function payeeOf(address: string): Payee {
+  const parts = deserializeAddress(address);
+  if (parts.pubKeyHash) return { kind: "key", hash: parts.pubKeyHash };
+  if (parts.scriptHash) return { kind: "script", hash: parts.scriptHash };
+  throw new Error(`No payment credential in ${address}`);
+}
+
+/** Same payee: same kind of credential and same hash. */
+export function samePayee(a: Payee, b: Payee): boolean {
+  return a.kind === b.kind && a.hash.toLowerCase() === b.hash.toLowerCase();
+}
+
 export type GuardParams = {
   /** Script hash of the smart wallet (its payment credential and NFT policy). */
   walletHash: string;
@@ -40,6 +61,8 @@ export type GuardParams = {
   quorum: number;
   /** Per-transaction allowances for the agent acting alone. */
   allowances: Allowance[];
+  /** Whom the agent may pay alone; empty means anyone. */
+  payees?: Payee[];
 };
 
 /** Split a unit into the on-chain (policy id, asset name) pair. */
@@ -51,6 +74,11 @@ export function splitUnit(unit: string): { policy: string; name: string } {
 /** `Credential::Script(hash)`: the second constructor of `Credential`. */
 function scriptCredential(hash: string): Data {
   return mConStr1([hash]);
+}
+
+/** A payee as an on-chain `Credential`. */
+export function payeeToData(p: Payee): Data {
+  return p.kind === "key" ? mConStr0([p.hash]) : mConStr1([p.hash]);
 }
 
 /** `Allowance { policy, name, max }` as Plutus data. */
@@ -69,6 +97,7 @@ export function guardParamsToData(p: GuardParams): Data[] {
     p.approvers,
     p.quorum,
     p.allowances.map(allowanceToData),
+    (p.payees ?? []).map(payeeToData),
   ];
 }
 
@@ -126,14 +155,18 @@ export function needsApproval(
   outflow: Outflow,
   allowances: Allowance[],
   frozen: boolean,
+  payment?: { to: Payee; payees?: Payee[] },
 ): { required: boolean; reason: string | null } {
   if (frozen) return { required: true, reason: "the account is frozen" };
+  const reasons: string[] = [];
   const over = unitsOverAllowance(outflow, allowances);
-  if (over.length === 0) return { required: false, reason: null };
-  return {
-    required: true,
-    reason: `over the agent's allowance for ${over.map(describeUnit).join(", ")}`,
-  };
+  if (over.length > 0) reasons.push(`over the agent's allowance for ${over.map(describeUnit).join(", ")}`);
+  const payees = payment?.payees ?? [];
+  if (payment && payees.length > 0 && !payees.some((p) => samePayee(p, payment.to))) {
+    reasons.push("the payee is not on the agent's list");
+  }
+  if (reasons.length === 0) return { required: false, reason: null };
+  return { required: true, reason: reasons.join("; ") };
 }
 
 function normalizeUnit(unit: string): string {

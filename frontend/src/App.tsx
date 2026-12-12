@@ -5,6 +5,7 @@ import {
   decodePending,
   describeAssets,
   describeUnit,
+  payeeOf,
   keyHashOf,
   parseDeployment,
   pay,
@@ -415,6 +416,11 @@ function AccountView(props: {
                 <strong>{a.unit === "lovelace" ? adaOf(a.max) : `${a.max} ${describeUnit(a.unit)}`}</strong>
               </li>
             ))}
+            <li className="small">
+              {(policy.payees ?? []).length === 0
+                ? "To anyone."
+                : `Only to ${(policy.payees ?? []).length} listed payee${(policy.payees ?? []).length > 1 ? "s" : ""}.`}
+            </li>
             <li className="muted">Anything else, or more, needs {policy.quorum} approver{policy.quorum > 1 ? "s" : ""}.</li>
           </ul>
         </article>
@@ -491,6 +497,13 @@ function AccountView(props: {
               <td className="mono">{short(policy.agentKeyHash, 10)}</td>
               <td>pays within the limits above, alone</td>
             </tr>
+            {(policy.payees ?? []).map((p) => (
+              <tr key={p.kind + p.hash}>
+                <td>Payee</td>
+                <td className="mono">{short(p.hash, 10)}</td>
+                <td>{p.kind === "script" ? "a script the agent may pay alone" : "the agent may pay it alone"}</td>
+              </tr>
+            ))}
             {policy.approvers.map((a) => (
               <tr key={a}>
                 <td>Approver{wallet?.keyHash === a ? " (you)" : ""}</td>
@@ -862,6 +875,7 @@ function CreateView(props: {
   const { wallet } = props;
   const [agent, setAgent] = useState("");
   const [approvers, setApprovers] = useState("");
+  const [payees, setPayees] = useState("");
   const [allowance, setAllowance] = useState("10");
   const [budget, setBudget] = useState("100");
   const [feeCap, setFeeCap] = useState("3");
@@ -894,6 +908,7 @@ function CreateView(props: {
         approvers: approvers.split(/[\s,]+/).filter(Boolean).map(toHash),
         quorum: 1,
         allowances: [{ unit: "lovelace", max: BigInt(Math.round(Number(allowance) * ADA)) }],
+        payees: payees.split(/[\s,]+/).filter(Boolean).map((a) => payeeOf(a.trim())),
         dailyLovelaceBudget: budget ? BigInt(Math.round(Number(budget) * ADA)) : undefined,
         feeCapLovelace: BigInt(Math.round(Number(feeCap) * ADA)),
       };
@@ -987,6 +1002,9 @@ function CreateView(props: {
       )}
       <label>Approvers (addresses, comma separated)
         <input value={approvers} onChange={(e) => setApprovers(e.target.value)} />
+      </label>
+      <label>Payees the agent may pay alone (addresses, comma separated; empty for anyone)
+        <input value={payees} onChange={(e) => setPayees(e.target.value)} placeholder="addr_test1… (a merchant, an API provider)" />
       </label>
       <div className="row3">
         <label>Agent alone, per payment (ADA)

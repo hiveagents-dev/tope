@@ -19,8 +19,8 @@ humans allowed.
 
 | Actor | Credential | Can |
 |---|---|---|
-| **Agent** | payment key hash, a member of the wallet's M-of-N floor | sign spends; alone, only within its allowances |
-| **Approvers** | payment key hashes, guard parameter (also floor members) | co-sign spends past the allowances, or while frozen |
+| **Agent** | payment key hash, a member of the wallet's M-of-N floor | sign spends; alone, only within its allowances and only to its payees |
+| **Approvers** | payment key hashes, guard parameter (also floor members) | co-sign spends past the allowances, to other payees, or while frozen |
 | **Admin** | payment key hash, wallet parameter and Settings auth | freeze/unfreeze, change the floor, close the account |
 | **Anyone** | none | deposit (the wallet has no depositor scripts) |
 
@@ -31,7 +31,7 @@ humans allowed.
 | Smart wallet | ContractsLibrary `smart_wallet` | Holds the funds; one-shot NFT identity; M-of-N floor; runs every spender script on each spend |
 | Config Settings | ContractsLibrary `settings` | The wallet's floor: `WalletConfig { members: [agent, approvers…], threshold: 1 }` |
 | Control Settings | ContractsLibrary `settings_typed` | The kill switch: `TopeControl { frozen: Bool }` |
-| `tope_guard` | **new** | Per-asset per-transaction allowances, human co-signature, kill switch |
+| `tope_guard` | **new** | Per-asset per-transaction allowances, payee list, human co-signature, kill switch |
 | `fee_cap` | ContractsLibrary | Caps the fee of every wallet spend |
 | `lovelace_spending_period_limit` | ContractsLibrary (optional) | Hard daily ADA budget, approvals included |
 
@@ -51,6 +51,7 @@ mint, keyed in the wallet datum's `spenders` map.
 | `approvers` | `List<VerificationKeyHash>` | Humans who can approve |
 | `quorum` | `Int` | Distinct approvers needed |
 | `allowances` | `List<Allowance { policy, name, max }>` | Per-transaction allowance per asset class; lovelace is `("", "")` |
+| `payees` | `List<Credential>` | Payment credentials the agent may pay alone; empty means anyone |
 
 The parameters are baked into the script hash, so the guard is pinned to one
 wallet and one policy. Changing the policy means registering a new guard
@@ -77,15 +78,22 @@ inputs minus the value of the NFT-bearing wallet outputs. Let `frozen` be the
 reference input. Let `approved` be: at least `quorum` distinct `approvers`
 are in the transaction's `extra_signatories`.
 
+Let `to_payees` be true when `payees` is empty, or else when every output's
+payment credential is the wallet's, a listed payee's, or a signer's key, and
+no signer gets back more of any asset class than its own inputs held (its
+change, never wallet funds).
+
 The guard passes iff:
 
 ```
 frozen      →  approved
-not frozen  →  approved  ∨  ∀ (asset, q) ∈ outflow, q > 0 :
-                              ∃ allowance for asset  ∧  q ≤ max
+not frozen  →  approved  ∨  ( to_payees  ∧  ∀ (asset, q) ∈ outflow, q > 0 :
+                                             ∃ allowance for asset  ∧  q ≤ max )
 ```
 
-An asset class with no allowance has an allowance of zero.
+An asset class with no allowance has an allowance of zero. Payees match on
+the payment credential only, so a payee's staking part does not matter, and
+a script credential (a merchant's escrow, say) can be a payee.
 
 ## 5. Transactions
 
@@ -109,15 +117,18 @@ An asset class with no allowance has an allowance of zero.
    at the wallet address, still counts as outflow.
 2. **The agent cannot move an asset it has no allowance for** without
    approvers.
-3. **While frozen, nothing leaves the wallet without approvers.** Leaving the
+3. **With a payee list, the agent alone pays only listed payees.** Its own
+   key may receive change, but never more than it put into the transaction,
+   so the agent cannot route wallet funds to itself.
+4. **While frozen, nothing leaves the wallet without approvers.** Leaving the
    control Settings out of the transaction fails the guard; so does a
    look-alike UTxO without the control NFT.
-4. **Approvals count distinct keys.** A key listed twice, or a key that is
+5. **Approvals count distinct keys.** A key listed twice, or a key that is
    not an approver, adds nothing.
-5. **The daily ADA budget holds for everyone.** The library's period limit
+6. **The daily ADA budget holds for everyone.** The library's period limit
    runs on every spend, approved or not; only the admin can change it.
-6. **Fees are capped.** The library's `fee_cap` runs on every spend.
-7. **The admin can always recover the funds** with `Close`, which needs no
+7. **Fees are capped.** The library's `fee_cap` runs on every spend.
+8. **The admin can always recover the funds** with `Close`, which needs no
    other signature.
 
 ## 7. Trust and limits
@@ -126,9 +137,10 @@ An asset class with no allowance has an allowance of zero.
   The dashboard shows that word as the agent's, and checks that the
   transaction pays exactly what the link describes, but it cannot know
   whether the payment is wise.
-- Within its allowances the agent can spend up to the daily budget, to any
-  recipient. Accounts that need fixed recipients can add the library's
-  `full_recipient_allow_list` to the same wallet.
+- Within its allowances and its payee list the agent can spend up to the
+  daily budget. Without a payee list it can pay anyone. Accounts that must
+  never pay anyone else, approvers included, can add the library's
+  `payment_staking_allow_list` to the same wallet.
 - Freezing takes two transactions (propose, apply) with `applyDelay = 0`.
 - The admin key is the root of the account. Losing it leaves the funds
   spendable by the floor (agent and approvers) under the guard, but nobody

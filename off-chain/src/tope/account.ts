@@ -62,6 +62,8 @@ import {
   LOVELACE,
   needsApproval,
   type Outflow,
+  type Payee,
+  payeeOf,
 } from "./guard.js";
 
 // A Tope account: a contracts-library smart wallet an AI agent can spend from
@@ -94,6 +96,8 @@ export type TopePolicy = {
   quorum: number;
   /** What the agent may move per transaction without a human. */
   allowances: Allowance[];
+  /** Whom the agent may pay without a human; empty or absent means anyone. */
+  payees?: Payee[];
   /** Hard cap on ADA leaving the wallet per UTC day, approvals included. */
   dailyLovelaceBudget?: bigint;
   /** Maximum fee of any wallet spend. */
@@ -181,6 +185,7 @@ export function deriveAccount(d: TopeDeployment) {
     approvers: d.policy.approvers,
     quorum: d.policy.quorum,
     allowances: d.policy.allowances,
+    payees: d.policy.payees ?? [],
   });
   const feeCap = feeCapScript({
     wallet,
@@ -483,7 +488,10 @@ export class TopeAccount {
     ]);
 
     const outflow = outflowOf(input.assets);
-    const decision = needsApproval(outflow, this.policy.allowances, frozen);
+    const decision = needsApproval(outflow, this.policy.allowances, frozen, {
+      to: payeeOf(input.to),
+      payees: this.policy.payees,
+    });
 
     // What stays in the wallet: everything minus the payment. The NFT and
     // the minimum ADA must stay.

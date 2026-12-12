@@ -10,6 +10,7 @@ import {
   TopeAccount,
 } from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
+import { payeeOf } from "./guard.js";
 import { decodePending } from "./pending.js";
 import {
   agentWallet,
@@ -42,6 +43,8 @@ type PolicyFile = {
   tokenAllowances?: { unit: string; max: string }[];
   dailyBudgetAda?: number;
   feeCapAda?: number;
+  /** Addresses the agent may pay alone; absent or empty means anyone. */
+  payees?: string[];
 };
 
 const keyHash = (k: string) => (k.startsWith("addr") ? keyHashOf(k) : k);
@@ -58,6 +61,7 @@ function policyFrom(file: PolicyFile): TopePolicy {
     dailyLovelaceBudget:
       file.dailyBudgetAda === undefined ? undefined : ada(String(file.dailyBudgetAda)),
     feeCapLovelace: ada(String(file.feeCapAda ?? 3)),
+    payees: (file.payees ?? []).map(payeeOf),
   };
 }
 

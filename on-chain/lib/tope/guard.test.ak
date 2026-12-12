@@ -2,7 +2,9 @@
 //// compromised agent to move funds past its allowances.
 
 use aiken/fuzz
-use cardano/address.{Script, from_script, from_verification_key}
+use cardano/address.{
+  Credential, Script, VerificationKey, from_script, from_verification_key,
+}
 use cardano/assets.{Assets}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
@@ -97,7 +99,9 @@ fn control_input(frozen: Bool) -> Input {
       address: from_script(control_policy),
       value: assets.from_lovelace(2_000_000)
         |> assets.add(control_policy, control_token, 1),
-      datum: InlineDatum(SettingsDatum { current, next: None, next_apply: None }),
+      datum: InlineDatum(
+        SettingsDatum { current, next: None, next_apply: None },
+      ),
       reference_script: None,
     },
   }
@@ -110,11 +114,7 @@ fn treasury() -> Assets {
 }
 
 /// A wallet spend that moves `moved` out of the treasury to the vendor.
-fn spend(
-  moved: Assets,
-  signers: List<ByteArray>,
-  frozen: Bool,
-) -> Transaction {
+fn spend(moved: Assets, signers: List<ByteArray>, frozen: Bool) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [wallet_input(treasury())],
@@ -128,6 +128,10 @@ fn spend(
 }
 
 fn check(tx: Transaction) -> Bool {
+  check_with_payees(tx, [])
+}
+
+fn check_with_payees(tx: Transaction, payees: List<Credential>) -> Bool {
   guard_allows(
     tx,
     Script(wallet_hash),
@@ -137,7 +141,42 @@ fn check(tx: Transaction) -> Bool {
     [alice, bob],
     1,
     allowances(),
+    payees,
   )
+}
+
+const merchant_script =
+  #"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+
+/// The agent's own UTxO, which pays the fee.
+fn agent_input(lovelace: Int) -> Input {
+  Input {
+    output_reference: ref(5),
+    output: Output {
+      address: from_verification_key(agent),
+      value: assets.from_lovelace(lovelace),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
+/// A wallet spend of `moved` lovelace to the vendor, with the agent paying a
+/// fee from its own UTxO and taking `change` back.
+fn spend_with_change(moved: Int, change: Int) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [wallet_input(treasury()), agent_input(20_000_000)],
+    reference_inputs: [control_input(False)],
+    outputs: [
+      wallet_output(
+        assets.merge(treasury(), assets.negate(assets.from_lovelace(moved))),
+      ),
+      pay(vendor, assets.from_lovelace(moved)),
+      pay(agent, assets.from_lovelace(change)),
+    ],
+    extra_signatories: [agent],
+  }
 }
 
 // ------------------------------------------------- the agent acting alone
@@ -191,7 +230,9 @@ test approver_unlocks_large_payment() {
 }
 
 test approver_unlocks_unlisted_asset() {
-  check(spend(assets.from_asset(meme_policy, "MEME", 1_000), [agent, bob], False))
+  check(
+    spend(assets.from_asset(meme_policy, "MEME", 1_000), [agent, bob], False),
+  )
 }
 
 test non_approver_signature_does_not_count() fail {
@@ -208,6 +249,7 @@ test quorum_counts_distinct_approvers() {
     [alice, bob],
     2,
     allowances(),
+    [],
   )
 }
 
@@ -221,6 +263,7 @@ test repeated_signature_is_one_approver() fail {
     [alice, bob],
     2,
     allowances(),
+    [],
   )
 }
 
@@ -244,14 +287,13 @@ test missing_control_input_fails() fail {
 }
 
 test forged_control_without_nft_fails() fail {
-  let fake =
-    Input {
-      ..control_input(False),
-      output: Output {
-        ..control_input(False).output,
-        value: assets.from_lovelace(2_000_000),
-      },
-    }
+  let fake = Input {
+    ..control_input(False),
+    output: Output {
+      ..control_input(False).output,
+      value: assets.from_lovelace(2_000_000),
+    },
+  }
   check(
     Transaction {
       ..spend(assets.from_lovelace(1_000_000), [agent], True),
@@ -265,69 +307,72 @@ test forged_control_without_nft_fails() fail {
 test stray_output_at_wallet_address_counts_as_outflow() fail {
   // 900 ADA parked in an NFT-less output at the wallet address is no longer
   // wallet funds, so it is outflow, not "kept".
-  let tx =
-    Transaction {
-      ..placeholder,
-      inputs: [wallet_input(treasury())],
-      reference_inputs: [control_input(False)],
-      outputs: [
-        wallet_output(
-          assets.merge(treasury(), assets.negate(assets.from_lovelace(900_000_000))),
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [wallet_input(treasury())],
+    reference_inputs: [control_input(False)],
+    outputs: [
+      wallet_output(
+        assets.merge(
+          treasury(),
+          assets.negate(assets.from_lovelace(900_000_000)),
         ),
-        Output {
-          address: from_script(wallet_hash),
-          value: assets.from_lovelace(900_000_000),
-          datum: NoDatum,
-          reference_script: None,
-        },
-      ],
-      extra_signatories: [agent],
-    }
+      ),
+      Output {
+        address: from_script(wallet_hash),
+        value: assets.from_lovelace(900_000_000),
+        datum: NoDatum,
+        reference_script: None,
+      },
+    ],
+    extra_signatories: [agent],
+  }
   check(tx)
 }
 
 test splitting_across_outputs_is_still_one_outflow() fail {
   // Ten payments of 5 ADA in one transaction are 50 ADA of outflow.
   let five = assets.from_lovelace(5_000_000)
-  let tx =
-    Transaction {
-      ..placeholder,
-      inputs: [wallet_input(treasury())],
-      reference_inputs: [control_input(False)],
-      outputs: [
-        wallet_output(
-          assets.merge(treasury(), assets.negate(assets.from_lovelace(50_000_000))),
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [wallet_input(treasury())],
+    reference_inputs: [control_input(False)],
+    outputs: [
+      wallet_output(
+        assets.merge(
+          treasury(),
+          assets.negate(assets.from_lovelace(50_000_000)),
         ),
-        pay(vendor, five),
-        pay(vendor, five),
-        pay(vendor, five),
-        pay(vendor, five),
-        pay(vendor, five),
-        pay(mallory, five),
-        pay(mallory, five),
-        pay(mallory, five),
-        pay(mallory, five),
-        pay(mallory, five),
-      ],
-      extra_signatories: [agent],
-    }
+      ),
+      pay(vendor, five),
+      pay(vendor, five),
+      pay(vendor, five),
+      pay(vendor, five),
+      pay(vendor, five),
+      pay(mallory, five),
+      pay(mallory, five),
+      pay(mallory, five),
+      pay(mallory, five),
+      pay(mallory, five),
+    ],
+    extra_signatories: [agent],
+  }
   check(tx)
 }
 
 test deposit_like_inflow_needs_no_approval() {
   // Value entering the wallet is never outflow.
-  let tx =
-    Transaction {
-      ..placeholder,
-      inputs: [wallet_input(treasury())],
-      reference_inputs: [control_input(False)],
-      outputs: [
-        wallet_output(
-          assets.merge(treasury(), assets.from_asset(meme_policy, "MEME", 5)),
-        ),
-      ],
-      extra_signatories: [agent],
-    }
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [wallet_input(treasury())],
+    reference_inputs: [control_input(False)],
+    outputs: [
+      wallet_output(
+        assets.merge(treasury(), assets.from_asset(meme_policy, "MEME", 5)),
+      ),
+    ],
+    extra_signatories: [agent],
+  }
   check(tx)
 }
 
@@ -369,7 +414,90 @@ test params_accept_sane_config() {
   params_valid([alice, bob], 2, allowances())
 }
 
+// ---------------------------------------------------------------- payees
+
+test agent_pays_listed_payee_alone() {
+  check_with_payees(
+    spend(assets.from_lovelace(10_000_000), [agent], False),
+    [VerificationKey(vendor)],
+  )
+}
+
+test agent_alone_cannot_pay_unlisted_payee() fail {
+  check_with_payees(
+    spend(assets.from_lovelace(1_000_000), [agent], False),
+    [VerificationKey(alice)],
+  )
+}
+
+test approver_unlocks_unlisted_payee() {
+  check_with_payees(
+    spend(assets.from_lovelace(1_000_000), [agent, alice], False),
+    [VerificationKey(bob)],
+  )
+}
+
+test script_payee_is_matched_by_credential() {
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [wallet_input(treasury())],
+    reference_inputs: [control_input(False)],
+    outputs: [
+      wallet_output(
+        assets.merge(treasury(), assets.negate(assets.from_lovelace(5_000_000))),
+      ),
+      Output {
+        address: from_script(merchant_script),
+        value: assets.from_lovelace(5_000_000),
+        datum: NoDatum,
+        reference_script: None,
+      },
+    ],
+    extra_signatories: [agent],
+  }
+  check_with_payees(tx, [Script(merchant_script)])
+}
+
+test agent_fee_change_is_allowed() {
+  check_with_payees(
+    spend_with_change(5_000_000, 19_500_000),
+    [VerificationKey(vendor)],
+  )
+}
+
+test agent_cannot_route_wallet_funds_to_itself() fail {
+  // 5 ADA to the vendor, and 1 ADA of wallet funds into the agent's change:
+  // within the 10 ADA allowance, but the agent gets back more than it spent.
+  check_with_payees(
+    spend_with_change(6_000_000, 21_000_000),
+    [VerificationKey(vendor)],
+  )
+}
+
+test listed_payee_does_not_lift_the_kill_switch() fail {
+  check_with_payees(
+    spend(assets.from_lovelace(1_000_000), [agent], True),
+    [VerificationKey(vendor)],
+  )
+}
+
+test listed_payee_does_not_lift_the_allowance() fail {
+  check_with_payees(
+    spend(assets.from_lovelace(10_000_001), [agent], False),
+    [VerificationKey(vendor)],
+  )
+}
+
 // ------------------------------------------------------------- properties
+
+test prop_unlisted_payee_always_needs_approval(
+  n via fuzz.int_between(1, 10_000_000),
+) fail {
+  check_with_payees(
+    spend(assets.from_lovelace(n), [agent], False),
+    [VerificationKey(alice)],
+  )
+}
 
 test prop_ada_outflow_within_allowance_passes(
   n via fuzz.int_between(0, 10_000_000),

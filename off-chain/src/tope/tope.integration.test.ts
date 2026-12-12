@@ -13,6 +13,7 @@ import {
   type TopePolicy,
   TopeAccount,
 } from "./account.js";
+import { payeeOf } from "./guard.js";
 
 // End-to-end test of a Tope account on a local devnet (Yaci DevKit), the
 // story the product is built around:
@@ -80,13 +81,15 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
       await waitForTx(provider, built.txHash);
     };
 
-    // 1. Alice creates the account: 10 ADA per payment alone, 100 ADA a day
-    //    in total, 3 ADA fee cap, and she is the only approver.
+    // 1. Alice creates the account: 10 ADA per payment alone, only to the
+    //    vendor, 100 ADA a day in total, 3 ADA fee cap, and she is the only
+    //    approver.
     const policy: TopePolicy = {
       agentKeyHash: agent.keyHash,
       approvers: [alice.keyHash],
       quorum: 1,
       allowances: [{ unit: "lovelace", max: 10n * ADA }],
+      payees: [payeeOf(vendor.address)],
       dailyLovelaceBudget: 100n * ADA,
       feeCapLovelace: 3n * ADA,
     };
@@ -124,6 +127,15 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     await expect(
       account.buildPayment({ payer: agent.wallet, to: agent.address, assets: lovelace(50n), approvers: [] }),
     ).rejects.toThrow();
+
+    //    Nor can it pay 5 ADA, within its allowance, to anyone off its list:
+    //    to itself, here.
+    await expect(
+      account.buildPayment({ payer: agent.wallet, to: agent.address, assets: lovelace(5n), approvers: [] }),
+    ).rejects.toThrow();
+    const offList = await account.buildPayment({ payer: agent.wallet, to: agent.address, assets: lovelace(5n) });
+    expect(offList.needsApproval).toBe(true);
+    expect(offList.reason).toContain("not on the agent's list");
 
     // 4. The agent asks; Alice signs the pending payment; it goes through.
     const big = await account.buildPayment({ payer: agent.wallet, to: vendor.address, assets: lovelace(50n) });

@@ -8,9 +8,10 @@ takes the money too. Limits written into the agent's own code fail in exactly
 those cases.
 
 Tope is a smart wallet for agents in which the limits live on chain. The agent
-pays on its own within a per-payment allowance and a daily budget. Anything
-bigger, any asset it was not allowed, or anything at all while the humans have
-pulled the kill switch, needs a human co-signature. The ledger checks it, so a
+pays on its own within a per-payment allowance and a daily budget, and only
+to the payees the humans listed. Anything bigger, anyone else, any asset it
+was not allowed, or anything at all while the humans have pulled the kill
+switch, needs a human co-signature. The ledger checks it, so a
 compromised agent can only do what the humans allowed.
 
 It is built on IOG's [ContractsLibrary](https://github.com/input-output-hk/contracts-library)
@@ -48,7 +49,7 @@ its own. On every spend the wallet runs its delegated spender scripts:
 
 | Script | From | What it enforces |
 |---|---|---|
-| **`tope_guard`** | **new in this project** | Per-asset allowance per payment for the agent alone; past it, or for an asset with no allowance, `quorum` distinct approvers must sign; while the kill switch is on, every spend needs them |
+| **`tope_guard`** | **new in this project** | Per-asset allowance per payment for the agent alone, and an optional list of payees it may pay (merchants, API providers, an escrow script); past the allowance, to anyone else, or for an asset with no allowance, `quorum` distinct approvers must sign; while the kill switch is on, every spend needs them |
 | `fee_cap` | ContractsLibrary | No spend can burn the wallet's ADA through its fee |
 | `lovelace_spending_period_limit` | ContractsLibrary | A hard daily ADA budget, approvals included |
 
@@ -80,7 +81,7 @@ Only this is the project's own work; the rest comes from the tools listed in
 | Where | What |
 |---|---|
 | `on-chain/validators/tope_guard.ak`, `on-chain/lib/tope/guard.ak` | The guard validator and its rule |
-| `on-chain/lib/tope/guard.test.ak` | 30 tests: allowances, approvals, quorum, kill switch, forged control UTxO, split payments, value parked at the wallet address, and 4 property tests |
+| `on-chain/lib/tope/guard.test.ak` | 39 tests: allowances, payee lists (the agent routing wallet funds to itself through its change), approvals, quorum, kill switch, forged control UTxO, split payments, value parked at the wallet address, and 5 property tests |
 | `off-chain/src/tope/account.ts` | `TopeAccount`: composes the library's smart wallet, Settings, fee cap and period limit with the guard; account creation; payments that read every script by reference |
 | `off-chain/src/tope/guard.ts`, `pending.ts`, `agent.ts` | Guard bindings and the off-chain mirror of its rule; approval links; the agent's payment flow |
 | `off-chain/src/tope/mcp.ts` | MCP server: `tope_status`, `tope_check_payment`, `tope_pay`, `tope_payment_status` |

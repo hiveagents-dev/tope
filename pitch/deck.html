@@ -68,8 +68,8 @@
   <div class="mark"><span></span><span></span></div>
   <p class="eyebrow">Cardano DevX Hackathon 2026 · Business smart accounts</p>
   <h1>Tope</h1>
-  <p class="lead">Spending limits for AI agents, enforced by Cardano. The agent pays on its own up to limits the
-    ledger checks; past them, a human co-signs from a link. One switch freezes it.</p>
+  <p class="lead">Spending limits for AI agents, enforced by Cardano. The agent pays on its own, up to limits
+    and only to payees the ledger checks; past them, a human co-signs from a link. One switch freezes it.</p>
   <p class="muted" style="margin-top:40px">Hive Agents · Sebastián Redondo (CTO) · github.com/hiveagents-dev/tope</p>
   <div class="foot"><span>Open source, Apache-2.0</span><span>1</span></div>
 </section>
@@ -129,7 +129,7 @@
         <span class="small muted"> M-of-N floor: the agent alone is enough to start a spend, then every delegated script must pass.</span>
       </div>
       <div class="spenders">
-        <div class="box"><strong>tope_guard</strong> <span class="tag">new</span><br>Per-payment allowance per asset. Above it, or with the kill switch on, a quorum of humans must sign.</div>
+        <div class="box"><strong>tope_guard</strong> <span class="tag">new</span><br>Per-payment allowance per asset and a list of payees. Above it, to anyone else, or with the kill switch on, a quorum of humans must sign.</div>
         <div class="box"><strong>Daily budget</strong> <span class="tag">library</span><br>A hard ADA cap per day. Approvals do not lift it.</div>
         <div class="box"><strong>Fee cap</strong> <span class="tag">library</span><br>The agent cannot burn the wallet in fees.</div>
       </div>
@@ -160,7 +160,7 @@
   <p class="eyebrow">Built and verified</p>
   <h2>Live on preprod, tested on a devnet end to end.</h2>
   <!--LIVE-->
-  <p class="small" style="margin-top:18px"><strong>Tests:</strong> 30 on the guard (4 property tests; forged kill switch, split outputs, repeated signatures, outsiders) · 21 off-chain including the devnet story · <span class="mono">just build &amp;&amp; just test</span> green.</p>
+  <p class="small" style="margin-top:18px"><strong>Tests:</strong> 39 on the guard (5 property tests; forged kill switch, split outputs, the agent routing funds to itself, repeated signatures, outsiders) · 26 off-chain including the devnet story · <span class="mono">just build &amp;&amp; just test</span> green.</p>
   <div class="foot"><span>Uses cardano-init and five ContractsLibrary pieces: smart wallet, two Settings, fee cap, period limit.</span><span>6</span></div>
 </section>
 
@@ -230,7 +230,7 @@
   <div class="three">
     <div class="card"><h3>Q1 2027</h3><ul class="small"><li>External audit of tope_guard</li><li>Mainnet</li><li>Daily budgets for stablecoins (today the daily cap covers ADA; token allowances are per payment)</li></ul></div>
     <div class="card"><h3>Q2 2027</h3><ul class="small"><li>Masumi payment service and x402 on Cardano</li><li>Tope Cloud beta: approvals in Slack and Telegram</li></ul></div>
-    <div class="card"><h3>Q3 2027</h3><ul class="small"><li>Recipient allow-lists from ContractsLibrary</li><li>Team roles and multi-agent views</li><li>Protocol fee option</li></ul></div>
+    <div class="card"><h3>Q3 2027</h3><ul class="small"><li>Limits per payee</li><li>Team roles and multi-agent views</li><li>Protocol fee option</li></ul></div>
   </div>
   <p class="lead" style="margin-top:34px">Give your agent a wallet with a ceiling.</p>
   <p class="muted">github.com/hiveagents-dev/tope · hiveagents-dev.github.io/tope</p>

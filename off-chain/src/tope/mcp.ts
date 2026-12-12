@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { TopeAccount } from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
-import { needsApproval } from "./guard.js";
+import { needsApproval, payeeOf } from "./guard.js";
 import { agentWallet, loadDeployment, loadTopeEnv } from "./node.js";
 
 // Tope as an MCP server: any MCP-capable agent (Claude, an OpenAI or a
@@ -71,6 +71,10 @@ async function main(): Promise<void> {
         ),
         budgetLeftTodayAda:
           (await account.budgetLeft()) === null ? null : Number(await account.budgetLeft()) / ADA,
+        payAloneOnlyTo:
+          (account.policy.payees ?? []).length === 0
+            ? "anyone"
+            : (account.policy.payees ?? []).map((p) => `${p.kind}:${p.hash}`),
       }),
   );
 
@@ -81,7 +85,10 @@ async function main(): Promise<void> {
       description:
         "Before paying: says whether a payment fits what the agent may pay alone, or needs a " +
         "human to approve it, and why. Changes nothing.",
-      inputSchema: amountShape,
+      inputSchema: {
+        ...amountShape,
+        to: z.string().optional().describe("The payee's address, to check it against the agent's list"),
+      },
       annotations: { readOnlyHint: true },
     },
     async (args) => {
@@ -90,6 +97,7 @@ async function main(): Promise<void> {
         Object.fromEntries(assets.map((a) => [a.unit, BigInt(a.quantity)])),
         account.policy.allowances,
         await account.isFrozen(),
+        args.to ? { to: payeeOf(args.to), payees: account.policy.payees } : undefined,
       );
       return text({
         payment: describeAssets(assets),

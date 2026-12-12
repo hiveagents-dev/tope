@@ -22,6 +22,7 @@ validator tope_guard(
   approvers: List<VerificationKeyHash>,
   quorum: Int,
   allowances: List<Allowance>,
+  payees: List<Credential>,
 ) {
   publish(_redeemer: Data, certificate: Certificate, self: Transaction) {
     withdrawal.reference_publish(
@@ -56,6 +57,7 @@ validator tope_guard(
           approvers,
           quorum,
           allowances,
+          payees,
         )
       },
     )

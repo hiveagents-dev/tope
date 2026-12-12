@@ -6,6 +6,8 @@ import {
   guardHash,
   type GuardParams,
   needsApproval,
+  type Payee,
+  payeeOf,
   splitUnit,
   unitsOverAllowance,
 } from "./guard.js";
@@ -58,6 +60,47 @@ describe("needsApproval mirrors the on-chain guard", () => {
   it("ignores inflows", () => {
     expect(unitsOverAllowance({ [MEME]: -5n, lovelace: 0n }, allowances)).toEqual([]);
   });
+
+  const vendor: Payee = { kind: "key", hash: "0e".repeat(28) };
+  const escrow: Payee = { kind: "script", hash: "5c".repeat(28) };
+
+  it("lets the agent pay a listed payee alone", () => {
+    expect(
+      needsApproval({ lovelace: 1n }, allowances, false, { to: vendor, payees: [vendor, escrow] }),
+    ).toEqual({ required: false, reason: null });
+  });
+
+  it("asks for approval to pay anyone off the list", () => {
+    const d = needsApproval({ lovelace: 1n }, allowances, false, {
+      to: { kind: "key", hash: "ff".repeat(28) },
+      payees: [vendor],
+    });
+    expect(d.required).toBe(true);
+    expect(d.reason).toContain("not on the agent's list");
+  });
+
+  it("does not confuse a key and a script with the same hash", () => {
+    const d = needsApproval({ lovelace: 1n }, allowances, false, {
+      to: { kind: "script", hash: vendor.hash },
+      payees: [vendor],
+    });
+    expect(d.required).toBe(true);
+  });
+
+  it("treats an empty list as anyone", () => {
+    expect(
+      needsApproval({ lovelace: 1n }, allowances, false, { to: vendor, payees: [] }).required,
+    ).toBe(false);
+  });
+
+  it("reads the payee from an address's payment credential", () => {
+    const key = payeeOf(
+      "addr_test1qzfzqev7428dh7umjl24g9jpv9qazwrly737lrdgt2s4fpll658v2vegjxq9m5luvq55awq85hs0hf4wgh83k4rsqcassrts4q",
+    );
+    expect(key).toEqual({ kind: "key", hash: "9220659eaa8edbfb9b97d55416416141d1387f27a3ef8da85aa15487" });
+    const script = payeeOf("addr_test1wrruklknjlr8f2cnye9wcqjln0yawfh72fl7ef8agju9d8cus20p6");
+    expect(script).toEqual({ kind: "script", hash: "c7cb7ed397c674ab13264aec025f9bc9d726fe527feca4fd44b8569f" });
+  });
 });
 
 describe("guard parameters", () => {
@@ -92,6 +135,7 @@ describe("guard parameters", () => {
     expect(guardHash(params)).toBe(a);
     expect(guardHash({ ...params, quorum: 2 })).not.toBe(a);
     expect(guardHash({ ...params, walletHash: "ab".repeat(28) })).not.toBe(a);
+    expect(guardHash({ ...params, payees: [{ kind: "key", hash: "0e".repeat(28) }] })).not.toBe(a);
   });
 });
 
