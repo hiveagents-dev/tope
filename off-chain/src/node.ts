@@ -34,8 +34,8 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
 //   • INDEXER_URL absent → a public network through an external provider:
 //     DEMETER_API_KEY (Demeter's Blockfrost-compatible API), else
-//     BLOCKFROST_PROJECT_ID (blockfrost.io), else Koios, which works without a
-//     key and takes KOIOS_API_KEY for its higher tiers.
+//     BLOCKFROST_PROJECT_ID (blockfrost.io). Koios is experimental: set
+//     KOIOS_API_KEY, or CARDANO_PROVIDER=koios for its keyless tier.
 export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
@@ -62,9 +62,10 @@ export type EnvResult =
  *
  * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
  * Connecting to a public network (INDEXER_URL absent): requires MNEMONIC; the
- * provider is Demeter (DEMETER_API_KEY), blockfrost.io (BLOCKFROST_PROJECT_ID)
- * or, with neither, Koios (KOIOS_API_KEY optional). CARDANO_NETWORK is
- * optional (preview | preprod | mainnet; default preview).
+ * provider is Demeter (DEMETER_API_KEY) or blockfrost.io (BLOCKFROST_PROJECT_ID);
+ * Koios is experimental (KOIOS_API_KEY, or CARDANO_PROVIDER=koios for its
+ * keyless tier). CARDANO_NETWORK is optional (preview | preprod | mainnet;
+ * default preview).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
@@ -97,7 +98,12 @@ export function loadEnv(
         kind: "blockfrost",
         url: `https://cardano-${net}.blockfrost.io/api/v0?project_id=${blockfrostId}`,
       };
-    else provider = { kind: "koios", network: net, apiKey: koiosKey || undefined };
+    else if (koiosKey || (process.env.CARDANO_PROVIDER ?? "").trim() === "koios")
+      provider = { kind: "koios", network: net, apiKey: koiosKey || undefined };
+    else {
+      missing.push("DEMETER_API_KEY or BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
+      provider = { kind: "blockfrost", url: "" };
+    }
   }
 
   // A signing wallet is needed in both modes.

@@ -123,13 +123,10 @@ account.
 
 ### Against preprod
 
-The chain provider is whichever key is set; with none, the CLI uses Koios's
-public tier, which needs no key.
-
 1. Copy `off-chain/.env.example` to `off-chain/.env.local` and set
    `CARDANO_NETWORK=preprod`, `MNEMONIC` (the admin), `AGENT_MNEMONIC` (the
-   agent) and, optionally, `DEMETER_API_KEY`, `BLOCKFROST_PROJECT_ID` or
-   `KOIOS_API_KEY`.
+   agent) and a provider: `DEMETER_API_KEY` (a Demeter Blockfrost port) or
+   `BLOCKFROST_PROJECT_ID`. Koios is experimental (`KOIOS_API_KEY`).
 2. Write a policy (see `off-chain/policy.example.json`) and create the
    account: `just -f off-chain/Justfile tope-create policy.json`.
 3. Fund it: `just -f off-chain/Justfile tope-deposit 100`.
@@ -146,10 +143,12 @@ cp frontend/.env.example frontend/.env    # optional: a Demeter or Blockfrost pr
 just frontend                              # http://localhost:5173
 ```
 
-The provider key comes from `frontend/.env` (`VITE_BLOCKFROST_URL` for
-Demeter's Blockfrost port, `VITE_BLOCKFROST_KEY` for a blockfrost.io project,
-`VITE_KOIOS_API_KEY` for Koios). With none set, the page asks for one and
-keeps it in the browser only, so the hosted build carries no key.
+The provider key comes from `frontend/.env` (`VITE_BLOCKFROST_URL` for a
+Demeter Blockfrost port's authenticated endpoint plus `/api/v0`,
+`VITE_BLOCKFROST_KEY` for a blockfrost.io project). With none set, the page
+asks for one and keeps it in the browser only, so the hosted build carries no
+key: open the hosted dashboard, paste a Demeter preprod endpoint, and it
+shows the reference account below.
 
 It opens the account in `off-chain/tope.preprod.json`, or any account file
 pasted in. Connect the admin's or an approver's CIP-30 wallet (Lace, Eternl,

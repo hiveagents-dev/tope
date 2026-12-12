@@ -211,10 +211,7 @@ function ProviderSetup() {
           placeholder={`https://<key>.cardano-${NETWORK}.blockfrost-m1.dmtr.host/api/v0`}
         />
       </label>
-      <div className="inline">
-        <button disabled={!value.trim()} onClick={() => save(value)}>Use it</button>
-        <button className="ghost" onClick={() => save("koios")}>Try Koios (no key)</button>
-      </div>
+      <button disabled={!value.trim()} onClick={() => save(value)}>Use it</button>
       <p className="muted small">
         Free keys: <a href="https://console.demeter.run" target="_blank" rel="noreferrer">Demeter</a>{" "}
         (a Blockfrost port on {NETWORK}: copy its authenticated endpoint URL and add /api/v0).
