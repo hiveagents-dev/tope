@@ -37,7 +37,7 @@ export function ReplayView() {
         <div>
           <p className="eyebrow">Recorded run</p>
           <h1>Claude paid the bills. It did not pay the planted one.</h1>
-          <p className="muted">
+          <p className="lead">
             The finance agent ran with {run.model} on preprod on{" "}
             {started.toUTCString().replace(" GMT", " UTC")}, from this dashboard, with the harness on. This page plays it
             back as it happened. Every transaction link opens the real transaction.

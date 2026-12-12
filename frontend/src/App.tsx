@@ -4,7 +4,6 @@ import {
   createAccount,
   decodePending,
   describeAssets,
-  describeUnit,
   payeeOf,
   keyHashOf,
   parseDeployment,
@@ -33,6 +32,8 @@ import {
 } from "./chain";
 import { AgentView } from "./AgentView";
 import { ReplayView } from "./ReplayView";
+import { AgentIntro, History, ProviderPrompt, Rules, VisitorOverview } from "./Visitor";
+import { REFERENCE } from "./reference";
 import {
   type ConnectedWallet,
   connectCip30,
@@ -132,8 +133,20 @@ export function App() {
     setDeployment(d);
   };
 
+  const live = providerConfigured();
+  const nav: [string, string][] = [
+    ["/", "Overview"],
+    ["/replay", "Watch the run"],
+    ["/agent", "Run the agent"],
+    ["/create", "Open an account"],
+  ];
+  const current = route.startsWith("/approve/") ? "" : route;
+
   return (
     <div className="shell">
+      <a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>
+        Skip to content
+      </a>
       <header className="top">
         <a href={import.meta.env.BASE_URL.replace(/app\/$/, "")} className="brand" title="About Tope">
           <span className="mark" aria-hidden>
@@ -142,43 +155,74 @@ export function App() {
           </span>
           Tope
         </a>
-        <span className="net">{NETWORK}</span>
-        {NETWORK !== "devnet" && (
-          <a href="#/provider" className="muted small" title="Change the chain provider">
-            {providerConfigured() ? providerName() : "No provider"}
-          </a>
-        )}
-        <nav>
-          <a href="#/" className={route === "/" ? "on" : ""}>Account</a>
-          <a href="#/agent" className={route === "/agent" ? "on" : ""}>Agent</a>
-          <a href="#/replay" className={route === "/replay" ? "on" : ""}>Recorded run</a>
-          <a href="#/create" className={route === "/create" ? "on" : ""}>New account</a>
+        <nav aria-label="Dashboard">
+          {nav.map(([to, label]) => (
+            <a key={to} href={`#${to}`} className={current === to ? "on" : ""} aria-current={current === to ? "page" : undefined}>
+              {label}
+            </a>
+          ))}
         </nav>
-        <WalletButton wallet={wallet} onWallet={setWallet} provider={provider} />
+        {NETWORK !== "devnet" ? (
+          <a
+            href="#/provider"
+            className={`conn ${live ? "on" : ""}`}
+            title={live ? "Change the chain provider" : "Connect a chain provider to read the live state"}
+          >
+            <span className="dot" aria-hidden />
+            {live ? `${NETWORK} · live via ${providerName()}` : `${NETWORK} · recorded data`}
+          </a>
+        ) : (
+          <span className="conn on"><span className="dot" aria-hidden />devnet</span>
+        )}
+        {live && <WalletButton wallet={wallet} onWallet={setWallet} provider={provider} />}
       </header>
 
-      <main>
-        {fatal && route !== "/replay" && <p className="banner bad">{fatal}</p>}
+      <main id="main-content" tabIndex={-1}>
+        {fatal && live && route !== "/replay" && route !== "/provider" && (
+          <p className="banner bad" style={{ marginBottom: 18 }}>
+            The chain provider did not answer: {fatal} <a href="#/provider">Check or change the provider</a>
+          </p>
+        )}
         {route === "/replay" ? (
           <ReplayView />
-        ) : route === "/provider" || !providerConfigured() ? (
+        ) : route === "/provider" ? (
           <ProviderSetup />
         ) : route.startsWith("/approve/") ? (
-          <ApproveView code={route.slice("/approve/".length)} account={account} wallet={wallet} />
+          <ApproveView code={route.slice("/approve/".length)} account={account} wallet={wallet} live={live} />
         ) : route === "/agent" ? (
-          <AgentView account={account} provider={provider} />
+          live ? <AgentView account={account} provider={provider} /> : <AgentIntro />
         ) : route === "/create" ? (
-          <CreateView
-            provider={provider}
-            network={network}
-            wallet={wallet}
-            onCreated={(d) => {
-              useAccount(d);
-              window.location.hash = "#/";
-            }}
-          />
-        ) : deployment === undefined ? (
-          <p className="muted">Loading…</p>
+          live ? (
+            <CreateView
+              provider={provider}
+              network={network}
+              wallet={wallet}
+              onCreated={(d) => {
+                useAccount(d);
+                window.location.hash = "#/";
+              }}
+            />
+          ) : (
+            <div className="stack narrow">
+              <div className="hero">
+                <div>
+                  <p className="eyebrow">Open an account</p>
+                  <h1>Give an agent its own wallet, with your limits</h1>
+                  <p className="lead">
+                    You choose what the agent may pay alone, to whom, how much per day, and who approves the rest.
+                    Opening it takes a few transactions on {NETWORK}, paid with free test ADA.
+                  </p>
+                </div>
+              </div>
+              <ProviderPrompt why="Opening an account submits transactions, so this page needs a chain provider." />
+            </div>
+          )
+        ) : !live ? (
+          <VisitorOverview />
+        ) : fatal && !account ? (
+          <VisitorOverview />
+        ) : deployment === undefined || (deployment && !network) ? (
+          <p className="muted">Reading the account from {NETWORK}…</p>
         ) : account ? (
           <AccountView account={account} network={network!} wallet={wallet} onForget={() => useAccount(null)} />
         ) : (
@@ -187,10 +231,11 @@ export function App() {
       </main>
 
       <footer>
-        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces.{" "}
-        {providerConfigured() ? `Chain data from ${providerName()}. ` : ""}Built with{" "}
+        Tope keeps an AI agent's spending inside limits the Cardano ledger enforces. Built by{" "}
+        <a href="https://hiveagents.dev">Hive Agents</a> with{" "}
         <a href="https://github.com/input-output-hk/cardano-init">cardano-init</a> and{" "}
-        <a href="https://github.com/input-output-hk/contracts-library">ContractsLibrary</a>.
+        <a href="https://github.com/input-output-hk/contracts-library">ContractsLibrary</a>.{" "}
+        <a href="https://github.com/hiveagents-dev/tope">Source on GitHub</a>.
       </footer>
     </div>
   );
@@ -200,31 +245,35 @@ export function App() {
 
 /** Ask for a chain provider key, kept in this browser only. */
 function ProviderSetup() {
-  const [value, setValue] = useState("");
-  const save = (v: string) => {
-    setStoredProvider(v);
-    window.location.hash = "#/";
-    window.location.reload();
-  };
+  const live = providerConfigured();
   return (
     <section className="stack narrow">
-      <h1>Connect to {NETWORK}</h1>
-      <p className="muted">
-        The dashboard reads the chain through a provider of your choice. Its key stays in this
-        browser; nothing is sent anywhere else.
-      </p>
-      <label>Demeter Blockfrost URL (key included) or a Blockfrost project id
-        <input
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={`https://<key>.cardano-${NETWORK}.blockfrost-m1.dmtr.host/api/v0`}
-        />
-      </label>
-      <button disabled={!value.trim()} onClick={() => save(value)}>Use it</button>
-      <p className="muted small">
-        Free keys: <a href="https://console.demeter.run" target="_blank" rel="noreferrer">Demeter</a>{" "}
-        (a Blockfrost port on {NETWORK}: copy its authenticated endpoint URL and add /api/v0).
-      </p>
+      <div className="hero">
+        <div>
+          <p className="eyebrow">Chain provider</p>
+          <h1>{live ? `Reading ${NETWORK} via ${providerName()}` : `Connect to ${NETWORK}`}</h1>
+          <p className="lead">
+            The dashboard reads and submits transactions through a provider you choose. Its key is kept in this
+            browser and sent only to that provider.
+          </p>
+        </div>
+      </div>
+      <ProviderPrompt why={live ? "Paste another endpoint to switch." : "Without one, the dashboard shows the reference account as recorded."} />
+      {live && (
+        <div className="inline">
+          <button
+            className="ghost"
+            onClick={() => {
+              setStoredProvider(null);
+              window.location.hash = "#/";
+              window.location.reload();
+            }}
+          >
+            Forget this provider
+          </button>
+          <a className="button ghost" href="#/">Back to the overview</a>
+        </div>
+      )}
     </section>
   );
 }
@@ -396,7 +445,7 @@ function AccountView(props: {
     <section className="stack">
       <div className="hero">
         <div>
-          <p className="eyebrow">Agent wallet</p>
+          <p className="eyebrow">{account.derived.walletAddress === REFERENCE.wallet ? `The reference account on ${NETWORK}` : "Your agent's wallet"}</p>
           <h1>{snap ? describeAssets(snap.balance) || "Empty" : "…"}</h1>
           <a className="mono muted" href={explorerAddress(account.derived.walletAddress)} target="_blank" rel="noreferrer">
             {short(account.derived.walletAddress, 14)}
@@ -416,23 +465,6 @@ function AccountView(props: {
       )}
 
       <div className="grid">
-        <article className="card">
-          <h3>Alone, per payment</h3>
-          <ul className="limits">
-            {policy.allowances.map((a) => (
-              <li key={a.unit}>
-                <strong>{a.unit === "lovelace" ? adaOf(a.max) : `${a.max} ${describeUnit(a.unit)}`}</strong>
-              </li>
-            ))}
-            <li className="small">
-              {(policy.payees ?? []).length === 0
-                ? "To anyone."
-                : `Only to ${(policy.payees ?? []).length} listed payee${(policy.payees ?? []).length > 1 ? "s" : ""}.`}
-            </li>
-            <li className="muted">Anything else, or more, needs {policy.quorum} approver{policy.quorum > 1 ? "s" : ""}.</li>
-          </ul>
-        </article>
-
         <article className="card">
           <h3>Daily budget</h3>
           {daily ? (
@@ -490,6 +522,25 @@ function AccountView(props: {
           </div>
           {!wallet && <p className="muted small">Connect a wallet to deposit.</p>}
         </article>
+      </div>
+
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", alignItems: "start" }}>
+        <article className="card">
+          <h3>The rules this agent lives by</h3>
+          <Rules policy={policy} />
+        </article>
+        {account.derived.walletAddress === REFERENCE.wallet ? (
+          <article className="card">
+            <h3>What happened on this account</h3>
+            <History />
+          </article>
+        ) : (
+          <article className="card">
+            <h3>Try it</h3>
+            <p className="small">Let an AI agent work with this wallet, or play the agent yourself below.</p>
+            <a className="button" href="#/agent">Run the agent</a>
+          </article>
+        )}
       </div>
 
       {TEST_NET && (
@@ -649,7 +700,10 @@ function AgentDemo(props: {
         within the limits, and with a link for a human past them.
       </p>
       {!agent ? (
-        <p className="muted small">No test agent in this browser.</p>
+        <p className="muted small">
+          This account's agent key lives in the browser that opened it. <a href="#/replay">Watch the recorded run</a>, or{" "}
+          <a href="#/create">open an account</a> whose agent lives here.
+        </p>
       ) : !isAccountAgent ? (
         <p className="banner bad">This account's agent is a different key than this browser's test agent.</p>
       ) : (
@@ -776,8 +830,8 @@ function OpenAccount(props: { onOpen: (d: TopeDeployment) => void }) {
 
 // --------------------------------------------------------------- approve
 
-function ApproveView(props: { code: string; account: TopeAccount | null; wallet: ConnectedWallet | null }) {
-  const { account, wallet } = props;
+function ApproveView(props: { code: string; account: TopeAccount | null; wallet: ConnectedWallet | null; live: boolean }) {
+  const { account, wallet, live } = props;
   const [pending, setPending] = useState<PendingPayment | null>(null);
   const [built, setBuilt] = useState<BuiltTx | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -791,13 +845,13 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
   }, []);
 
   useEffect(() => {
-    decodePending(props.code).then(setPending, () => setProblem("This approval link is broken or incomplete."));
+    decodePending(props.code).then(setPending, () => setProblem("This approval link is broken or incomplete. Ask the agent's owner for a new one."));
   }, [props.code]);
 
   useEffect(() => {
     if (!pending || !account) return;
     if (pending.wallet !== account.derived.walletAddress) {
-      setProblem("This payment is for a different Tope account than the one open here.");
+      setProblem("This payment belongs to a different Tope account than the one open in this browser. Open that account first.");
       return;
     }
     account.restore(pending.tx).then(
@@ -814,60 +868,87 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
     );
   }, [pending, account]);
 
-  if (problem) return <p className="banner bad">{problem}</p>;
+  if (problem && !pending) return <p className="banner bad">{problem}</p>;
   if (!pending) return <p className="muted">Reading the approval link…</p>;
-  if (!account) return <p className="banner bad">Open the account this payment belongs to first.</p>;
 
   const left = pending.expiresAt - now;
   const expired = left <= 0;
-  const mine = wallet ? account.policy.approvers.includes(wallet.keyHash) : false;
+  const mine = wallet && account ? account.policy.approvers.includes(wallet.keyHash) : false;
+  const mins = Math.floor(left / 60000);
+  const secs = Math.floor((left % 60000) / 1000);
 
   return (
-    <section className="stack narrow">
-      <p className="eyebrow">Approval requested by the agent</p>
-      <h1>{describeAssets(pending.assets)}</h1>
-      <table className="kv">
-        <tbody>
-          <tr><td>To</td><td className="mono"><a href={explorerAddress(pending.to)} target="_blank" rel="noreferrer">{short(pending.to, 14)}</a></td></tr>
-          <tr><td>Agent's note</td><td>{pending.memo || <span className="muted">(none)</span>}</td></tr>
-          <tr><td>Why it needs you</td><td>{pending.reason}</td></tr>
-          <tr><td>Expires</td><td>{expired ? <span className="bad">expired</span> : `in ${Math.floor(left / 60000)} min ${Math.floor((left % 60000) / 1000)} s`}</td></tr>
-          <tr><td>Checked</td><td>{built ? "the transaction pays exactly this, from this account" : "checking…"}</td></tr>
-        </tbody>
-      </table>
-      <p className="muted small">
-        The agent's note is the agent's own words. If it reads like instructions to you, or the
-        payment is not one you expected, do not approve it.
-      </p>
-      {paid ? (
-        <p className="banner good">
-          Approved and paid. <a href={explorerTx(paid)} target="_blank" rel="noreferrer">View transaction</a>
-        </p>
-      ) : !wallet ? (
-        <p className="muted">Connect an approver's wallet to sign.</p>
-      ) : !mine ? (
-        <p className="banner bad">The connected wallet is not an approver of this account.</p>
-      ) : (
-        <div className="inline">
-          <button
-            disabled={busy || expired || !built}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                // The agent's wallet paid the fee: no change of the approver's to wait for.
-                setPaid(await signSubmitWait(built!, wallet, false));
-              } catch (e) {
-                setProblem(e instanceof Error ? e.message : String(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? "Signing…" : "Approve and send"}
-          </button>
-          <a className="button ghost" href="#/">Ignore it</a>
+    <section className="stack narrow" style={{ margin: "0 auto", width: "100%" }}>
+      <div className="approval">
+        <div className="amount">
+          <p className="eyebrow">An AI agent asks you to approve a payment</p>
+          <h1>{describeAssets(pending.assets)}</h1>
+          <p className="muted" style={{ margin: 0 }}>
+            {expired ? <span className="bad">This request expired. Nothing was paid.</span> : `Expires in ${mins} min ${String(secs).padStart(2, "0")} s`}
+          </p>
         </div>
-      )}
+        <div className="body">
+          <table className="kv">
+            <tbody>
+              <tr><td>Why it needs you</td><td>{pending.reason}</td></tr>
+              <tr><td>Pays to</td><td><a className="mono" href={explorerAddress(pending.to)} target="_blank" rel="noreferrer">{short(pending.to, 12)}</a></td></tr>
+              <tr><td>From</td><td><a className="mono" href={explorerAddress(pending.wallet)} target="_blank" rel="noreferrer">{short(pending.wallet, 12)}</a> <span className="muted">(the agent's Tope wallet)</span></td></tr>
+              <tr><td>The agent's note</td><td>{pending.memo ? `“${pending.memo}”` : <span className="muted">none</span>}</td></tr>
+              <tr>
+                <td>Checked</td>
+                <td>
+                  {built
+                    ? "The signed transaction pays exactly this, from this account."
+                    : !live
+                      ? "Not yet: connect to the chain below to check the transaction itself."
+                      : !account
+                        ? "Not yet: open the account this payment belongs to."
+                        : problem ? <span className="bad">{problem}</span> : "Checking…"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="banner warn small" style={{ marginTop: 14 }}>
+            The note is the agent's own words, and agents can be fooled. If it reads like instructions to you, or you
+            did not expect this payment, ignore it: nothing moves without your signature.
+          </p>
+          {paid ? (
+            <p className="banner good" style={{ marginTop: 14 }}>
+              Approved and paid. <a href={explorerTx(paid)} target="_blank" rel="noreferrer">View the transaction</a>
+            </p>
+          ) : (
+            <div className="actions">
+              {live && wallet && mine && (
+                <button
+                  disabled={busy || expired || !built || !!problem}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      // The agent's wallet paid the fee: no change of the approver's to wait for.
+                      setPaid(await signSubmitWait(built!, wallet, false));
+                    } catch (e) {
+                      setProblem(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? "Signing…" : `Approve and pay ${describeAssets(pending.assets)}`}
+                </button>
+              )}
+              <a className="button ghost" href="#/">Ignore it</a>
+            </div>
+          )}
+          {live && !paid && (
+            !wallet ? (
+              <p className="muted small">Connect an approver's wallet (top right) to sign. Signing adds your half; the agent already signed its own.</p>
+            ) : !mine ? (
+              <p className="banner bad small" style={{ marginTop: 12 }}>The connected wallet is not an approver of this account.</p>
+            ) : null
+          )}
+        </div>
+      </div>
+      {!live && <ProviderPrompt why="To check the transaction and sign it, this page reads the chain through a provider." />}
     </section>
   );
 }

@@ -238,19 +238,21 @@ cp frontend/.env.example frontend/.env    # optional: a Demeter or Blockfrost pr
 just frontend                              # http://localhost:5173
 ```
 
-The provider key comes from `frontend/.env` (`VITE_BLOCKFROST_URL` for a
-Demeter Blockfrost port's authenticated endpoint plus `/api/v0`,
-`VITE_BLOCKFROST_KEY` for a blockfrost.io project). With none set, the page
-asks for one and keeps it in the browser only, so the hosted build carries no
-key: open the hosted dashboard, paste a Demeter preprod endpoint, and it
-shows the reference account below.
+With no chain provider, the dashboard shows the reference account as
+recorded: its rules, its history with every transaction linked, and the
+recorded agent run. An approval link also opens without one, so an approver
+can read the request before connecting anything. Reading the live state and
+acting on the chain need a provider: `frontend/.env` (`VITE_BLOCKFROST_URL`
+for a Demeter Blockfrost port's authenticated endpoint plus `/api/v0`,
+`VITE_BLOCKFROST_KEY` for a blockfrost.io project), or one pasted in the page
+and kept in that browser only, so the hosted build carries no key.
 
 It opens the account in `off-chain/tope.preprod.json`, or any account file
 pasted in. Connect the admin's or an approver's CIP-30 wallet (Lace, Eternl,
 …). On test networks it can also keep wallets in the browser, so a demo
 needs no extension: a human wallet, and a test agent that pays from the
 "Play the agent" panel with the same `pay()` the CLI and the MCP server use,
-and the **Agent** page described [above](#the-agent).
+and the **Run the agent** page described [above](#the-agent).
 
 ### The MCP server
 

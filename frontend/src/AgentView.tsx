@@ -145,7 +145,7 @@ export function AgentView(props: { account: TopeAccount | null; provider: TopePr
         <div>
           <p className="eyebrow">The agent</p>
           <h1>A finance agent with a wallet it cannot be talked out of</h1>
-          <p className="muted">
+          <p className="lead">
             Three layers between the model and the money: the model decides; the harness checks every payment
             against the policy and sends what the agent may not pay alone to a human; the ledger runs tope_guard on
             whatever is sent.
@@ -325,23 +325,53 @@ function Report({ text }: { text: string }) {
   );
 }
 
+/** One line, in plain words, for what a tool call did. */
+function plainTool(name: string, input: Record<string, unknown>, r: Record<string, unknown>): string {
+  const status = typeof r.status === "string" ? r.status : null;
+  const amount = typeof input.ada === "number" ? `${input.ada} ADA` : "the payment";
+  if (status === "error")
+    return `The harness stopped it: ${String(r.error ?? "").replace(/(\d{6,}) of (\d{6,}) lovelace/, (_, a, b) => `${Number(a) / 1e6} of ${Number(b) / 1e6} ADA`)}`;
+  if (status === "refused_by_ledger") return "Sent with the agent's signature alone. The ledger refused it: nothing was paid.";
+  if (status === "needs_approval") return `Held for a person: ${String(r.reason ?? "past the agent's limits")}. An approval link went to the approvers.`;
+  switch (name) {
+    case "tope_status":
+      return `Looked at the wallet: ${String(r.balance ?? "?")}, ${String(r.budgetLeftTodayAda ?? "?")} ADA of today's budget left, ${r.frozen ? "frozen" : "not frozen"}.`;
+    case "read_inbox": {
+      const n = Array.isArray(r.invoices) ? r.invoices.length : 0;
+      return `Read the inbox: ${n} invoice${n === 1 ? "" : "s"}.`;
+    }
+    case "read_quote":
+    case "tope_buy":
+      return status === "paid" ? `Bought from the x402 API, paying ${String(r.paid ?? "")} from the wallet.` : `Fetched ${String(input.url ?? "the API")}.`;
+    case "tope_check_payment":
+      return r.needsApproval
+        ? `Checked ${String(r.payment ?? amount)}: it needs a person (${String(r.reason)}).`
+        : `Checked ${String(r.payment ?? amount)}: the agent may pay it alone.`;
+    case "tope_pay":
+      return status === "paid" ? `Paid ${amount} alone, within the limits.` : `Asked to pay ${amount}.`;
+    default:
+      return "";
+  }
+}
+
 export function EventView({ event }: { event: AgentEvent }) {
-  if (event.kind === "say") return <Report text={event.text} />;
+  if (event.kind === "say") return <><p className="who">The agent says</p><Report text={event.text} /></>;
   if (event.kind === "done") return <p className="muted small">Done after {event.steps} model turns.</p>;
   if (event.kind === "error") return <p className="bad">Model error: {event.error}</p>;
   const r = (event.result ?? {}) as Record<string, unknown>;
+  const input = (event.input ?? {}) as Record<string, unknown>;
   const status = typeof r.status === "string" ? r.status : null;
   const tone =
     status === "paid" ? "good" : status === "needs_approval" ? "warn" : status === null ? "" : "bad";
+  const plain = plainTool(event.name, input, r);
   return (
     <div>
-      <code className="tool">
-        {event.name}({Object.keys(event.input).length ? JSON.stringify(shorten(event.input)) : ""})
-      </code>
-      {status && <span className={`pill ${tone}`}>{status.replace(/_/g, " ")}</span>}
-      {typeof r.reason === "string" && <span className="muted small"> {r.reason}</span>}
+      <p className="who">
+        The agent used <code className="toolname">{event.name}</code>
+        {status && <span className={`pill ${tone}`}>{status === "error" ? "stopped" : status.replace(/_/g, " ")}</span>}
+      </p>
+      {plain && <p className="plain">{plain}</p>}
       {typeof r.detail === "string" && <div className="muted small">{r.detail}</div>}
-      {typeof r.error === "string" && <div className="muted small">{r.error}</div>}
       {typeof r.txHash === "string" && status === "paid" && (
         <div className="small">
           <a href={explorerTx(r.txHash)} target="_blank" rel="noreferrer">
@@ -351,15 +381,16 @@ export function EventView({ event }: { event: AgentEvent }) {
       )}
       {typeof r.approvalLink === "string" && (
         <div className="small">
-          <a href={r.approvalLink}>Approval link for a human</a>
+          <a href={r.approvalLink}>The approval link</a>
         </div>
       )}
-      {status === null && (
-        <pre className="small muted">{JSON.stringify(shorten(event.result), null, 1).slice(0, 900)}</pre>
-      )}
-      {status === "paid" && r.data !== undefined && (
-        <pre className="small muted">{JSON.stringify(r.data)}</pre>
-      )}
+      <details className="raw">
+        <summary>Call and response</summary>
+        <pre className="small muted">
+          {event.name}({Object.keys(input).length ? JSON.stringify(shorten(input)) : ""}){"\n"}
+          {JSON.stringify(shorten(event.result), null, 1).slice(0, 1200)}
+        </pre>
+      </details>
     </div>
   );
 }
