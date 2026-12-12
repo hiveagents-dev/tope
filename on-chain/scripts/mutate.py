@@ -74,8 +74,9 @@ def run_tests() -> tuple[str, int, int]:
         text=True,
     )
     out = proc.stdout + proc.stderr
-    passed = sum(int(n) for n in re.findall(r'"passed":\s*(\d+)', out))
-    failed = sum(int(n) for n in re.findall(r'"failed":\s*(\d+)', out))
+    # The first "summary" block is the run's total.
+    m = re.search(r'"summary":\s*\{\s*"total":\s*\d+,\s*"passed":\s*(\d+),\s*"failed":\s*(\d+)', out)
+    passed, failed = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
     if passed + failed == 0:
         return "compile-error", 0, 0
     return ("killed" if failed > 0 else "survived"), passed, failed

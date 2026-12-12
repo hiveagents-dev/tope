@@ -32,3 +32,6 @@ devnet/logs/
 devnet/yaci-cli.history
 on-chain/plutus.json
 devnet/.yaci-devnet.log
+
+# Test runner caches
+.vite/

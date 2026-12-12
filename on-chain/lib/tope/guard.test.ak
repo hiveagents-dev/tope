@@ -387,6 +387,26 @@ test approved_ignores_unknown_signers() {
   !approved([mallory, agent], [alice, bob], 1)
 }
 
+// An approver listed twice is still one approver: with approvers
+// [alice, alice, bob] and quorum 2, alice alone is not enough.
+test approver_listed_twice_counts_once() {
+  !approved([alice], [alice, alice, bob], 2)
+}
+
+test approver_listed_twice_still_needs_a_second_key() fail {
+  guard_allows(
+    spend(assets.from_lovelace(500_000_000), [agent, alice], False),
+    Script(wallet_hash),
+    wallet_token,
+    control_policy,
+    control_token,
+    [alice, alice, bob],
+    2,
+    allowances(),
+    [],
+  )
+}
+
 test params_reject_unreachable_quorum() {
   !params_valid([alice, alice], 2, allowances())
 }

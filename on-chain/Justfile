@@ -18,3 +18,7 @@ test:
 clean:
     @rm -rf build/
     @rm -f plutus.json
+
+# Mutation test: weaken each guard rule in turn; a test must fail every time.
+mutate:
+    @python3 scripts/mutate.py
