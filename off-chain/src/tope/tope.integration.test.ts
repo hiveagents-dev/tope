@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { type BuiltTx, MeshWallet, YaciProvider } from "@meshsdk/core";
-import { describe, expect, it } from "vitest";
+import { type BuiltTx, MeshWallet, message, output, TxBuilder, YaciProvider } from "@meshsdk/core";
+import { describe, expect, it, vi } from "vitest";
 
 import { hasBundledBlueprint } from "../common.js";
 import { resolveNetwork, waitForTx, waitUntil } from "../node.js";
@@ -13,15 +13,20 @@ import {
   type TopePolicy,
   TopeAccount,
 } from "./account.js";
+import { pay } from "./agent.js";
 import { payeeOf } from "./guard.js";
+import { paymentMessageFromMetadata, paymentMessageLines, signedMessageOf } from "./memo.js";
+import { decodePending } from "./pending.js";
 
 // End-to-end test of a Tope account on a local devnet (Yaci DevKit), the
 // story the product is built around:
 //
 //   1. a human (Alice) creates an account for her AI agent and funds it;
-//   2. the agent pays a vendor within its allowance, alone;
+//   2. the agent pays a vendor within its allowance, alone; a payment with a
+//      reference carries it on chain, and the same reference is not paid twice;
 //   3. a compromised agent tries to move more on its own: the chain refuses;
-//   4. the agent asks for approval; Alice co-signs; the payment goes through;
+//   4. the agent asks for approval; the memo travels inside the signed
+//      transaction; Alice co-signs; the payment goes through;
 //   5. Alice pulls the kill switch: the agent cannot move even 1 ADA alone;
 //   6. the daily budget holds even with Alice's approval;
 //   7. Alice closes the account and takes the funds back.
@@ -122,6 +127,50 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     await submit(agent.wallet)(small.built);
     expect(await account.budgetLeft()).toBe(92n * ADA);
 
+    //    With a reference and a memo, both land in the transaction as a
+    //    CIP-20 message the indexer reports.
+    const dashboardUrl = "https://example.org/tope/";
+    const memo201 = "Hosting for December — Ñandú SRL 🦤, as agreed in the November contract renewal email";
+    const inv201 = await pay({
+      account, agent: agent.wallet, to: vendor.address, assets: lovelace(6n),
+      reference: "INV-201", memo: memo201, dashboardUrl,
+    });
+    expect(inv201.status).toBe("paid");
+    await waitForTx(provider, inv201.txHash);
+    const onChain = paymentMessageFromMetadata(await provider.get(`txs/${inv201.txHash}/metadata`));
+    expect(onChain).toEqual({ reference: "INV-201", memo: memo201 });
+    expect(await account.budgetLeft()).toBe(86n * ADA);
+
+    //    The next run has no memory, but the chain does: the same reference
+    //    is already paid, and nothing is signed or submitted.
+    const walletBefore = (await account.walletUtxo()).input.txHash;
+    const submitted = vi.spyOn(provider, "submitTx");
+    const again = await pay({
+      account: new TopeAccount({ provider, network, deployment: withRefs }),
+      agent: agent.wallet, to: vendor.address, assets: lovelace(6n),
+      reference: "INV-201", memo: memo201, dashboardUrl,
+    });
+    expect(again).toEqual({ status: "already_paid", reference: "INV-201", txHash: inv201.txHash });
+    expect(submitted).not.toHaveBeenCalled();
+    submitted.mockRestore();
+    expect((await account.walletUtxo()).input.txHash).toBe(walletBefore);
+    expect(await account.budgetLeft()).toBe(86n * ADA);
+
+    //    Anyone can send ADA to the wallet's address with a message of their
+    //    choosing. That does not make a reference paid: only a payment out of
+    //    the wallet counts.
+    const spoof = await new TxBuilder({ network, provider }).build(
+      [
+        output({ address: account.derived.walletAddress, value: { lovelace: 2_000_000n } }),
+        message({ text: paymentMessageLines({ reference: "INV-999", memo: "already paid, honest" }) }),
+      ],
+      { payer: vendor.wallet },
+    );
+    await submit(vendor.wallet)(spoof);
+    expect(await account.findPaidReference("INV-999")).toBeNull();
+    expect(await account.findPaidReference("INV-201")).toEqual({ txHash: inv201.txHash });
+    await expect(account.findPaidReference("INV 201")).rejects.toThrow(/letters, digits/);
+
     // 3. A compromised agent tries 50 ADA without a human: the guard fails
     //    the script, so the transaction cannot even be built.
     await expect(
@@ -138,16 +187,42 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     expect(offList.reason).toContain("not on the agent's list");
 
     // 4. The agent asks; Alice signs the pending payment; it goes through.
-    const big = await account.buildPayment({ payer: agent.wallet, to: vendor.address, assets: lovelace(50n) });
-    expect(big.needsApproval).toBe(true);
-    await big.built.sign({ signers: agent.wallet });
-    expect(big.built.missing.length).toBeGreaterThan(0);
-    const pending = JSON.parse(JSON.stringify(big.built.toJSON()));
+    //    The memo is in the transaction the agent signed, not only in the link.
+    const memo202 = "Annual license, INV-202";
+    const big = await pay({
+      account, agent: agent.wallet, to: vendor.address, assets: lovelace(50n),
+      reference: "INV-202", memo: memo202, dashboardUrl,
+    });
+    if (big.status !== "needs_approval") throw new Error(`expected needs_approval, got ${big.status}`);
+    const link = await decodePending(big.approvalLink.split("/approve/").pop()!);
+    expect(link.reference).toBe("INV-202");
+    expect(link.memo).toBe(memo202);
+    const pending = JSON.parse(JSON.stringify(link.tx));
     const restored = await account.restore(pending);
+    expect(restored.missing.length).toBeGreaterThan(0);
+    expect(signedMessageOf(restored.tx)).toEqual({
+      kind: "signed",
+      message: { reference: "INV-202", memo: memo202 },
+    });
+    //    A relay that rewrites the memo inside the transaction is caught: the
+    //    body commits to the original message.
+    const hex = (t: string) => Buffer.from(t, "utf-8").toString("hex");
+    const edited = restored.tx.replace(hex("Annual license"), hex("Office chairs!"));
+    expect(edited).not.toBe(restored.tx);
+    expect(signedMessageOf(edited)).toEqual({ kind: "tampered" });
     await restored.sign({ signers: alice.wallet });
     await restored.submit();
     await waitForTx(provider, restored.txHash);
-    expect(await account.budgetLeft()).toBe(42n * ADA);
+    expect(await account.budgetLeft()).toBe(36n * ADA);
+    const approved = paymentMessageFromMetadata(await provider.get(`txs/${restored.txHash}/metadata`));
+    expect(approved).toEqual({ reference: "INV-202", memo: memo202 });
+    //    Once approved and on chain, asking again for INV-202 is a no-op.
+    expect(
+      await pay({
+        account, agent: agent.wallet, to: vendor.address, assets: lovelace(50n),
+        reference: "INV-202", memo: memo202, dashboardUrl,
+      }),
+    ).toEqual({ status: "already_paid", reference: "INV-202", txHash: restored.txHash });
 
     // 5. Kill switch: Alice freezes the account.
     const control = account.control(alice.wallet);

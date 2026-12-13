@@ -2,6 +2,7 @@ import {
   CachedFetcher,
   type Asset,
   guard as guardPart,
+  message,
   spend,
   validity,
   withdrawal,
@@ -66,6 +67,17 @@ import {
   type Payee,
   payeeOf,
 } from "./guard.js";
+import {
+  type PaymentMessage,
+  paymentMessageFromMetadata,
+  paymentMessageLines,
+  signedMessageOf,
+  validateReference,
+} from "./memo.js";
+
+// The memo helpers travel with the account: the dashboard reads a pending
+// payment's memo from its transaction with them.
+export * from "./memo.js";
 
 // A Tope account: a contracts-library smart wallet an AI agent can spend from
 // under a policy. Its pieces, all derived from a `TopeDeployment`:
@@ -137,6 +149,15 @@ export const DEFAULT_WALLET_TOKEN_NAME = "746f7065"; // "tope"
 export const PAYMENT_TTL_MS = 180_000;
 /** ADA kept in the wallet UTxO next to its NFT and datum. */
 export const WALLET_MIN_LOVELACE = 5_000_000n;
+/**
+ * How many of the wallet's most recent transactions `findPaidReference`
+ * reads: one page of the indexer's address history. A reference paid longer
+ * ago than that is not found, and would be paid again. Every payment, deposit
+ * and approval moves the wallet, so this is the last 100 of those.
+ */
+export const PAID_REFERENCE_SCAN = 100;
+/** Requests to the indexer at once while scanning, to stay under rate limits. */
+const SCAN_CONCURRENCY = 8;
 
 /** A deployment as JSON, bigints written as strings tagged `n`. */
 export function stringifyDeployment(d: TopeDeployment): string {
@@ -498,7 +519,21 @@ export class TopeAccount {
     approvers?: string[];
     /** Validity window; longer gives approvers more time. Default 3 min. */
     ttlMs?: number;
+    /**
+     * The payer's id for what is paid (an invoice number). Written into the
+     * transaction so a later run can tell it was paid.
+     */
+    reference?: string;
+    /** The agent's note, written into the transaction under its signature. */
+    memo?: string;
   }): Promise<PayResult> {
+    // Checked before any chain read: a bad reference or an oversized memo is
+    // the caller's mistake, not the chain's. A payment with neither carries
+    // no message, exactly as before (x402 payments among them).
+    const messageLines =
+      input.reference !== undefined || input.memo
+        ? paymentMessageLines({ reference: input.reference, memo: input.memo })
+        : null;
     const [walletUtxo, configUtxo, controlUtxo, frozen, now] = await Promise.all([
       this.walletUtxo(),
       this.configUtxo(),
@@ -592,6 +627,10 @@ export class TopeAccount {
         value: toAssets(value),
         datum: { type: "inline", data: walletDatumToData(datum) },
       }),
+      // A CIP-20 message: the marker, the reference, the memo. The body
+      // commits to its hash, so the agent's signature (and an approver's)
+      // covers it. No script reads it.
+      ...(messageLines ? [message({ text: messageLines })] : []),
     ];
     const built = await this.builder.build(parts, { payer: input.payer });
     return {
@@ -601,6 +640,144 @@ export class TopeAccount {
       outflow,
       expiresAt: validUntil,
     };
+  }
+
+  // What history scans learned, per transaction hash. A transaction in a
+  // block does not change, so neither expires; a rollback deep enough to
+  // undo one is not something a payment agent can guard against here.
+  private readonly messageCache = new Map<string, PaymentMessage | null>();
+  private readonly payoutCache = new Map<string, boolean>();
+
+  /**
+   * Has this wallet already paid `reference`? Reads the wallet address's own
+   * history, newest first, at most `PAID_REFERENCE_SCAN` transactions, and
+   * returns the newest payment whose message carries the reference.
+   *
+   * Only a transaction that spent the wallet and took value out of it counts:
+   * anyone can send ADA to the wallet's address, or deposit into it, with a
+   * message of their choosing, but only the agent, an approver or the admin
+   * can make the wallet pay. A transaction whose script failed (only its
+   * collateral was taken) paid nothing and does not count either.
+   *
+   * It reads the indexer's Blockfrost-style API, which Blockfrost, Demeter
+   * and Yaci Store all serve: `addresses/{a}/transactions`, then
+   * `txs/{h}/metadata` (falling back to `txs/{h}/cbor`), and for a match
+   * `txs/{h}` and `txs/{h}/utxos`. It fails closed: when the history cannot
+   * be read it throws, so the caller pays nothing rather than maybe twice.
+   *
+   * A payment still waiting for a block or for its approvers is not in the
+   * history. Asking again builds a second transaction on the same wallet
+   * UTxO, and the ledger lets only one of them land.
+   */
+  async findPaidReference(reference: string): Promise<{ txHash: string } | null> {
+    validateReference(reference);
+    const address = this.derived.walletAddress;
+    const cannot = (what: string, cause: unknown) =>
+      new Error(
+        `Could not ${what}, so Tope cannot tell whether reference ${reference} was already paid. ` +
+          "Nothing was paid. Check the chain provider and try again." +
+          (cause === undefined ? "" : ` (${cause instanceof Error ? cause.message : String(cause)})`),
+        { cause },
+      );
+
+    // The wallet always has history (at least its mint), so an error or an
+    // empty answer here means the provider cannot be read, not "never paid".
+    let hashes: string[];
+    try {
+      const page: unknown = await this.provider.get(
+        `addresses/${address}/transactions?page=1&count=${PAID_REFERENCE_SCAN}&order=desc`,
+      );
+      if (!Array.isArray(page)) throw new Error("the provider's answer is not a list of transactions");
+      hashes = page.map((e: { tx_hash?: unknown }) => e?.tx_hash) as string[];
+      if (hashes.length === 0 || !hashes.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h))) {
+        throw new Error("the provider returned no usable transaction hashes for this wallet");
+      }
+    } catch (e) {
+      throw cannot("read this wallet's transaction history", e);
+    }
+
+    for (let i = 0; i < hashes.length; i += SCAN_CONCURRENCY) {
+      const batch = hashes.slice(i, i + SCAN_CONCURRENCY);
+      const messages = await Promise.all(
+        batch.map((h) =>
+          this.paymentMessageOf(h).catch((e: unknown) => {
+            throw cannot(`read the message of transaction ${h}`, e);
+          }),
+        ),
+      );
+      for (const [j, h] of batch.entries()) {
+        if (messages[j]?.reference !== reference) continue;
+        let payout: boolean;
+        try {
+          payout = await this.isWalletPayout(h);
+        } catch (e) {
+          throw cannot(`check transaction ${h}, which names this reference`, e);
+        }
+        if (payout) return { txHash: h };
+      }
+    }
+    return null;
+  }
+
+  /** The Tope message a transaction on chain carries, or null. */
+  private async paymentMessageOf(txHash: string): Promise<PaymentMessage | null> {
+    if (this.messageCache.has(txHash)) return this.messageCache.get(txHash)!;
+    let message: PaymentMessage | null;
+    try {
+      const entries: unknown = await this.provider.get(`txs/${txHash}/metadata`);
+      // Anything but a list is not an answer we understand: fail, don't skip.
+      if (!Array.isArray(entries)) throw new Error("the metadata answer is not a list");
+      message = paymentMessageFromMetadata(entries);
+    } catch (first) {
+      // An indexer without the metadata endpoint may still serve the
+      // transaction's bytes; read the message from its auxiliary data.
+      try {
+        const answer = (await this.provider.get(`txs/${txHash}/cbor`)) as { cbor?: unknown };
+        if (typeof answer?.cbor !== "string") throw first;
+        const read = signedMessageOf(answer.cbor);
+        message = read.kind === "signed" ? read.message : null;
+      } catch {
+        throw first;
+      }
+    }
+    this.messageCache.set(txHash, message);
+    return message;
+  }
+
+  /**
+   * Did this transaction make the wallet pay? True when it spent the wallet
+   * UTxO (the NFT went in), put the wallet back (the NFT came out) holding
+   * less of some asset, and its scripts succeeded.
+   */
+  private async isWalletPayout(txHash: string): Promise<boolean> {
+    const cached = this.payoutCache.get(txHash);
+    if (cached !== undefined) return cached;
+    type IndexerUtxo = {
+      address?: string;
+      amount?: { unit: string; quantity: string }[];
+      collateral?: boolean;
+      reference?: boolean;
+    };
+    const [info, utxos] = await Promise.all([
+      this.provider.fetchTxInfo(txHash),
+      this.provider.get(`txs/${txHash}/utxos`) as Promise<{ inputs?: IndexerUtxo[]; outputs?: IndexerUtxo[] }>,
+    ]);
+    if (!Array.isArray(utxos?.inputs) || !Array.isArray(utxos?.outputs)) {
+      throw new Error("the provider's answer has no inputs and outputs");
+    }
+    const { walletAddress, walletUnit } = this.derived;
+    const isWallet = (u: IndexerUtxo) =>
+      u.address === walletAddress && (u.amount ?? []).some((a) => a.unit === walletUnit);
+    const before = utxos.inputs.find((u) => isWallet(u) && !u.collateral && !u.reference);
+    const after = utxos.outputs.find(isWallet);
+    let payout = false;
+    if (info.validContract !== false && before && after) {
+      const held = (u: IndexerUtxo, unit: string) =>
+        (u.amount ?? []).filter((a) => a.unit === unit).reduce((n, a) => n + BigInt(a.quantity), 0n);
+      payout = (before.amount ?? []).some((a) => held(after, a.unit) < held(before, a.unit));
+    }
+    this.payoutCache.set(txHash, payout);
+    return payout;
   }
 
   /** Restore a pending payment so an approver can sign it. */

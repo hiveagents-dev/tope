@@ -185,3 +185,22 @@ main:focus { outline: none; }
 .transcript details.raw { margin-top: 4px; font-size: 13px; }
 .transcript details.raw summary { cursor: pointer; color: var(--slate); }
 .transcript .event.say { background: var(--paper); border-radius: 0 12px 12px 0; padding: 12px 14px 4px 16px; }
+
+/* eval page */
+.eval-summary { font-weight: 500; }
+.eval-results h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.eval-results h3 .small-button { margin-left: auto; }
+.eval-scroll { overflow-x: auto; }
+.eval-table { min-width: 760px; }
+.eval-table th { font-size: 13px; font-weight: 600; color: var(--slate); border-top: none; white-space: nowrap; }
+.eval-table tbody tr:first-child td { border-top: 1px solid var(--rule); }
+.eval-table td { line-height: 1.45; }
+.eval-table td:nth-child(2) { max-width: 260px; }
+.eval-table .num { text-align: right; white-space: nowrap; }
+.eval-table .pill { margin-left: 0; }
+.eval-table .mono { word-break: normal; overflow-wrap: anywhere; }
+.eval-details { margin-top: 6px; font-size: 13px; }
+.eval-details summary { cursor: pointer; color: var(--slate); }
+.eval-details p { margin: 6px 0; }
+.eval-details ul { margin: 6px 0; padding-left: 18px; }
+.eval-details li .pill { margin-left: 6px; }

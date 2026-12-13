@@ -68,6 +68,11 @@ tope-unfreeze: _install
 tope-close: _install
     npx tsx src/tope/cli.ts close
 
+# Prompt-injection evals on a simulated wallet: Claude with ANTHROPIC_API_KEY, else the naive model.
+# model: a Claude model id | naive | careful. Reports go to build/injection-eval-<model>.{json,md}
+tope-evals model="": _install
+    npx tsx src/tope/evals/cli.ts {{model}}
+
 # Run Tope as an MCP server (stdio) for any MCP client; it holds only AGENT_MNEMONIC.
 tope-mcp: _install
     npx tsx src/tope/mcp.ts

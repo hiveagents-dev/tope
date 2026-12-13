@@ -11,6 +11,7 @@ import {
 } from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
 import { payeeOf } from "./guard.js";
+import { signedMessageOf, validateReference } from "./memo.js";
 import { decodePending } from "./pending.js";
 import {
   agentWallet,
@@ -27,12 +28,37 @@ import {
 //   publish-refs             publish the scripts for payments to read by reference
 //   status                   balance, kill switch, budget left
 //   deposit <ada>            the admin adds ADA
-//   pay <address> <ada> [memo...]   the agent pays (prints a link if a human must approve)
+//   pay [--ref <id>] <address> <ada> [memo...]
+//                            the agent pays (prints a link if a human must approve);
+//                            with --ref, a reference this wallet already paid is not paid again
 //   approve <link>           the admin co-signs a pending payment
 //   freeze | unfreeze        the kill switch
 //   close                    the admin closes the account and takes the funds
 
 const ada = (text: string) => BigInt(Math.round(Number(text) * 1_000_000));
+
+const PAY_USAGE = "usage: pay [--ref <reference>] <address> <ada> [memo...]";
+
+/**
+ * Take `--ref X` or `--ref=X` out of the pay command's arguments, wherever it
+ * is, so the rest stay positional and the memo can be free text.
+ */
+function takeReference(args: string[]): { reference?: string; rest: string[] } {
+  const rest: string[] = [];
+  let reference: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--ref") {
+      reference = args[++i];
+      if (reference === undefined) throw new Error(`--ref needs a value. ${PAY_USAGE}`);
+    } else if (arg.startsWith("--ref=")) {
+      reference = arg.slice("--ref=".length);
+    } else {
+      rest.push(arg);
+    }
+  }
+  return reference === undefined ? { rest } : { reference, rest };
+}
 
 /** Policy file: amounts in ADA, keys as addresses or key hashes. */
 type PolicyFile = {
@@ -137,8 +163,10 @@ async function main(): Promise<void> {
       return;
     }
     case "pay": {
-      const [to, amount, ...memo] = args;
-      if (!to || !amount) throw new Error("usage: pay <address> <ada> [memo]");
+      const { reference, rest } = takeReference(args);
+      const [to, amount, ...memo] = rest;
+      if (!to || !amount) throw new Error(PAY_USAGE);
+      if (reference !== undefined) validateReference(reference);
       const a = account();
       const agent = await agentWallet(t);
       const outcome = await pay({
@@ -147,12 +175,15 @@ async function main(): Promise<void> {
         to,
         assets: toAssetList({ lovelace: ada(amount) }),
         memo: memo.join(" "),
+        reference,
         dashboardUrl: t.dashboardUrl,
         approvalTtlMs: Number(process.env.TOPE_APPROVAL_TTL_MS ?? 1_800_000),
       });
       if (outcome.status === "paid") {
         await waitForTx(t.provider, outcome.txHash);
         console.log(`✓ paid ${amount} ADA alone (${outcome.txHash})`);
+      } else if (outcome.status === "already_paid") {
+        console.log(`= already paid: reference ${outcome.reference} was paid in ${outcome.txHash}; nothing was signed`);
       } else {
         console.log(`⏸ needs approval: ${outcome.reason}`);
         console.log(`  expires ${new Date(outcome.expiresAt).toISOString()}`);
@@ -168,8 +199,27 @@ async function main(): Promise<void> {
         throw new Error("This payment is for another Tope account");
       }
       console.log(`Approving ${describeAssets(pending.assets)} to ${pending.to}`);
-      console.log(`  memo: ${pending.memo || "(none)"}; why: ${pending.reason}`);
       const built = await a.restore(pending.tx);
+      // Show the memo the agent signed, from the transaction, not the link's
+      // copy, which whoever relayed the link could have edited.
+      const signed = signedMessageOf(built.tx);
+      if (signed.kind === "tampered") {
+        throw new Error(
+          "This transaction's memo is not the one the agent signed: the link was edited. Do not approve it; ask the agent for a new link.",
+        );
+      }
+      if (signed.kind === "signed") {
+        if (signed.message.memo !== pending.memo || signed.message.reference !== pending.reference) {
+          throw new Error(
+            "The link's memo or reference differs from the one in the signed transaction: the link was edited. " +
+              "Do not approve it; ask the agent for a new link.",
+          );
+        }
+        const ref = signed.message.reference ? `reference ${signed.message.reference}; ` : "";
+        console.log(`  ${ref}memo (signed by the agent): ${signed.message.memo || "(none)"}; why: ${pending.reason}`);
+      } else {
+        console.log(`  memo (from the link, not in the transaction, unverified): ${pending.memo || "(none)"}; why: ${pending.reason}`);
+      }
       await submitWith(t, await walletFrom(t))(built);
       console.log(`✓ approved and paid (${built.txHash})`);
       return;

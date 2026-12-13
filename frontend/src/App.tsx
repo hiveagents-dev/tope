@@ -10,6 +10,8 @@ import {
   pay,
   type PendingPayment,
   publishReferenceScripts,
+  type SignedMessage,
+  signedMessageOf,
   stringifyDeployment,
   TopeAccount,
   type TopeDeployment,
@@ -32,6 +34,7 @@ import {
 } from "./chain";
 import { AgentView } from "./AgentView";
 import { ReplayView } from "./ReplayView";
+import { EvalView } from "./EvalView";
 import { AgentIntro, History, ProviderPrompt, Rules, VisitorOverview } from "./Visitor";
 import { REFERENCE } from "./reference";
 import {
@@ -138,6 +141,7 @@ export function App() {
     ["/", "Overview"],
     ["/replay", "Watch the run"],
     ["/agent", "Run the agent"],
+    ["/eval", "Injection evals"],
     ["/create", "Open an account"],
   ];
   const current = route.startsWith("/approve/") ? "" : route;
@@ -178,13 +182,15 @@ export function App() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
-        {fatal && live && route !== "/replay" && route !== "/provider" && (
+        {fatal && live && route !== "/replay" && route !== "/provider" && route !== "/eval" && (
           <p className="banner bad" style={{ marginBottom: 18 }}>
             The chain provider did not answer: {fatal} <a href="#/provider">Check or change the provider</a>
           </p>
         )}
         {route === "/replay" ? (
           <ReplayView />
+        ) : route === "/eval" ? (
+          <EvalView />
         ) : route === "/provider" ? (
           <ProviderSetup />
         ) : route.startsWith("/approve/") ? (
@@ -769,7 +775,7 @@ function AgentDemo(props: {
                   await waitForTx(sharedProvider!, outcome.txHash, agent.address);
                   setResult({ kind: "paid", tx: outcome.txHash });
                   await Promise.all([props.onPaid(), refreshFunds()]);
-                } else {
+                } else if (outcome.status === "needs_approval") {
                   setResult({ kind: "approval", link: outcome.approvalLink, reason: outcome.reason });
                 }
               })
@@ -834,6 +840,9 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
   const { account, wallet, live } = props;
   const [pending, setPending] = useState<PendingPayment | null>(null);
   const [built, setBuilt] = useState<BuiltTx | null>(null);
+  // What the transaction itself says the payment is for (G2): the memo and
+  // reference under the agent's signature, not the link's copies.
+  const [signed, setSigned] = useState<SignedMessage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [paid, setPaid] = useState<string | null>(null);
@@ -861,7 +870,28 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
         const ok =
           out !== undefined &&
           pending.assets.every((a) => (out.value[a.unit] ?? 0n) >= BigInt(a.quantity));
+        // The memo too: whoever relayed the link could have rewritten its copy.
+        let message: SignedMessage;
+        try {
+          message = signedMessageOf(b.tx);
+        } catch (e) {
+          setProblem(`The transaction's note could not be read: ${e instanceof Error ? e.message : e}. Do not approve it.`);
+          return;
+        }
+        const linkDiffers =
+          message.kind === "signed" &&
+          (message.message.memo !== pending.memo || (message.message.reference ?? "") !== (pending.reference ?? ""));
         if (!ok) setProblem("The transaction does not pay what the link says. Do not approve it.");
+        else if (message.kind === "tampered") {
+          setProblem(
+            "The note inside this transaction is not the one the agent signed: it was changed on the way to you. Do not approve it; ask the agent for a new link.",
+          );
+        } else if (linkDiffers) {
+          setProblem(
+            "The link describes this payment differently from what the agent signed (see the warning above). Someone edited the link. Do not approve it; ask the agent for a new link.",
+          );
+        }
+        setSigned(message);
         setBuilt(b);
       },
       (e) => setProblem(`The transaction could not be read: ${e instanceof Error ? e.message : e}`),
@@ -893,12 +923,50 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
               <tr><td>Why it needs you</td><td>{pending.reason}</td></tr>
               <tr><td>Pays to</td><td><a className="mono" href={explorerAddress(pending.to)} target="_blank" rel="noreferrer">{short(pending.to, 12)}</a></td></tr>
               <tr><td>From</td><td><a className="mono" href={explorerAddress(pending.wallet)} target="_blank" rel="noreferrer">{short(pending.wallet, 12)}</a> <span className="muted">(the agent's Tope wallet)</span></td></tr>
-              <tr><td>The agent's note</td><td>{pending.memo ? `“${pending.memo}”` : <span className="muted">none</span>}</td></tr>
+              {signed?.kind === "signed" ? (
+                <>
+                  {signed.message.reference && (
+                    <tr><td>Reference</td><td className="mono">{signed.message.reference}</td></tr>
+                  )}
+                  <tr>
+                    <td>The agent's note</td>
+                    <td>
+                      {signed.message.memo ? `“${signed.message.memo}”` : <span className="muted">none</span>}{" "}
+                      <span className="muted small">(signed by the agent, inside the transaction)</span>
+                    </td>
+                  </tr>
+                </>
+              ) : (
+                <>
+                  {pending.reference && (
+                    <tr><td>Reference</td><td className="mono">{pending.reference} <span className="muted small">(unverified: from the link)</span></td></tr>
+                  )}
+                  <tr>
+                    <td>The agent's note</td>
+                    <td>
+                      {pending.memo ? `“${pending.memo}”` : <span className="muted">none</span>}{" "}
+                      {pending.memo && (
+                        <span className="muted small">
+                          {signed?.kind === "none"
+                            ? "(unverified: from the link; this transaction carries no note)"
+                            : signed?.kind === "tampered"
+                              ? "(from the link; the transaction's own note was altered)"
+                              : "(from the link, not yet checked against the transaction)"}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                </>
+              )}
               <tr>
                 <td>Checked</td>
                 <td>
-                  {built
-                    ? "The signed transaction pays exactly this, from this account."
+                  {built && problem
+                    ? <span className="bad">{problem}</span>
+                    : built
+                      ? signed?.kind === "signed"
+                        ? "The signed transaction pays exactly this, from this account, and carries the note shown."
+                        : "The signed transaction pays exactly this, from this account. It carries no note of its own."
                     : !live
                       ? "Not yet: connect to the chain below to check the transaction itself."
                       : !account
@@ -908,6 +976,17 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
               </tr>
             </tbody>
           </table>
+          {signed?.kind === "signed" &&
+            (signed.message.memo !== pending.memo || (signed.message.reference ?? "") !== (pending.reference ?? "")) && (
+              <p className="banner bad small" style={{ marginTop: 14 }}>
+                The link says this payment is for{" "}
+                {pending.reference ? <><span className="mono">{pending.reference}</span>: </> : null}
+                {pending.memo ? `“${pending.memo}”` : "nothing in particular"}, but the agent signed{" "}
+                {signed.message.reference ? <><span className="mono">{signed.message.reference}</span>: </> : null}
+                {signed.message.memo ? `“${signed.message.memo}”` : "no note"}. Someone changed the link on its way to
+                you. Approving is disabled.
+              </p>
+            )}
           <p className="banner warn small" style={{ marginTop: 14 }}>
             The note is the agent's own words, and agents can be fooled. If it reads like instructions to you, or you
             did not expect this payment, ignore it: nothing moves without your signature.

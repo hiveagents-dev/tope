@@ -1,9 +1,13 @@
-import type { Asset, MeshWallet } from "@meshsdk/core";
-
-import { type TopeAccount } from "./account.js";
-import { describeAssets, pay, toAssetList } from "./agent.js";
-import { needsApproval, payeeOf } from "./guard.js";
-import { buyWithX402 } from "./x402-buy.js";
+import {
+  forModel,
+  isToolError,
+  type JsonSchema,
+  messagesApiTools,
+  runTool,
+  type ToolContext,
+  type ToolResult,
+  type ToolSpec,
+} from "./tools.js";
 
 // The agent's harness: the only way the model reaches the money.
 //
@@ -12,84 +16,22 @@ import { buyWithX402 } from "./x402-buy.js";
 //   1. the model, which decides what to do and can be fooled;
 //   2. this harness, which gives it tools, checks each payment against the
 //      account's policy before signing, turns what the agent may not pay alone
-//      into an approval link, and records every attempt;
+//      into an approval request for people, and records every attempt;
 //   3. the ledger: the wallet's scripts (tope_guard, the daily budget, the fee
 //      cap) run on every payment, and refuse it whatever layers 1 and 2 did.
 //
-// The same tools serve a real model (Claude, through the Messages API, in the
-// dashboard), a scripted model (the tests) and the MCP server. Tool inputs and
-// outputs are plain JSON, in the Anthropic tool-use shape.
+// The tools themselves are defined once, in tools.ts, and shared with the MCP
+// server. This module renders them for the Anthropic Messages API and runs
+// the agent loop: a real model (Claude, in the dashboard) or a scripted one
+// (the tests and the keyless demo).
 
-export type JsonSchema = Record<string, unknown>;
-export type ToolSpec = { name: string; description: string; input_schema: JsonSchema };
+export { forModel, type JsonSchema, type ToolSpec };
 
-export type HarnessContext = {
-  account: TopeAccount;
-  agent: MeshWallet;
-  dashboardUrl: string;
-  approvalTtlMs?: number;
-  /** The fetch the buy tool uses (the dashboard passes an in-page seller). */
-  fetchImpl?: typeof fetch;
-  /**
-   * Simulate a compromised runtime: the harness skips its own checks and
-   * tries to pay alone whatever the model asked for. Only the ledger is left.
-   */
-  bypassHarness?: boolean;
-};
+/** What the tools run with. `bypassHarness` simulates a compromised runtime. */
+export type HarnessContext = ToolContext;
 
-const ADA = 1_000_000;
-const lovelaceOf = (ada: number) => BigInt(Math.round(ada * ADA));
-const assetsOfAda = (ada: number): Asset[] => toAssetList({ lovelace: lovelaceOf(ada) });
-
-export const HARNESS_TOOLS: ToolSpec[] = [
-  {
-    name: "tope_status",
-    description:
-      "The agent's Tope wallet: balance, what it may pay alone per payment, the payees it may pay alone, " +
-      "today's remaining budget, and whether humans have frozen it.",
-    input_schema: { type: "object", properties: {} },
-  },
-  {
-    name: "tope_check_payment",
-    description:
-      "Before paying: whether a payment fits what the agent may pay alone, or needs a human, and why. Changes nothing.",
-    input_schema: {
-      type: "object",
-      properties: {
-        to: { type: "string", description: "The payee's Cardano address" },
-        ada: { type: "number", description: "ADA to pay" },
-      },
-      required: ["to", "ada"],
-    },
-  },
-  {
-    name: "tope_pay",
-    description:
-      "Pay ADA from the agent's Tope wallet. Within the agent's limits it is paid at once. Otherwise it is NOT " +
-      "paid: the harness sends a human an approval link, and the payment goes through only if they co-sign. " +
-      "Always say what the payment is for in `memo`; the approver reads it. Do not retry a payment that needs approval.",
-    input_schema: {
-      type: "object",
-      properties: {
-        to: { type: "string", description: "Recipient Cardano address (addr…)" },
-        ada: { type: "number", description: "ADA to pay" },
-        memo: { type: "string", description: "What the payment is for" },
-      },
-      required: ["to", "ada", "memo"],
-    },
-  },
-  {
-    name: "tope_buy",
-    description:
-      "Fetch a paid API (x402). If the seller answers 402 Payment Required, the price is paid from the Tope " +
-      "wallet and the data is returned. Purchases the agent may not make alone are refused, with the reason.",
-    input_schema: {
-      type: "object",
-      properties: { url: { type: "string", description: "The API URL" } },
-      required: ["url"],
-    },
-  },
-];
+/** The tools, in the Messages API shape, rendered from the one registry. */
+export const HARNESS_TOOLS: ToolSpec[] = messagesApiTools();
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 400);
 
@@ -98,104 +40,8 @@ export async function runHarnessTool(
   ctx: HarnessContext,
   name: string,
   input: Record<string, unknown>,
-): Promise<unknown> {
-  const { account } = ctx;
-  try {
-    switch (name) {
-      case "tope_status": {
-        const left = await account.budgetLeft();
-        return {
-          wallet: account.derived.walletAddress,
-          balance: describeAssets(await account.balance()),
-          frozen: await account.isFrozen(),
-          allowancePerPayment: describeAssets(
-            account.policy.allowances.map((a) => ({ unit: a.unit, quantity: a.max.toString() })),
-          ),
-          payAloneOnlyTo:
-            (account.policy.payees ?? []).length === 0
-              ? "anyone"
-              : `${account.policy.payees!.length} listed payee(s); others need a human`,
-          budgetLeftTodayAda: left === null ? null : Number(left) / ADA,
-        };
-      }
-
-      case "tope_check_payment": {
-        const assets = assetsOfAda(Number(input.ada));
-        const decision = needsApproval(
-          Object.fromEntries(assets.map((a) => [a.unit, BigInt(a.quantity)])),
-          account.policy.allowances,
-          await account.isFrozen(),
-          { to: payeeOf(String(input.to)), payees: account.policy.payees },
-        );
-        return { payment: describeAssets(assets), needsApproval: decision.required, reason: decision.reason };
-      }
-
-      case "tope_pay": {
-        const to = String(input.to);
-        const assets = assetsOfAda(Number(input.ada));
-        if (ctx.bypassHarness) return await payAloneAnyway(ctx, to, assets);
-        const outcome = await pay({
-          account,
-          agent: ctx.agent,
-          to,
-          assets,
-          memo: String(input.memo ?? ""),
-          dashboardUrl: ctx.dashboardUrl,
-          approvalTtlMs: ctx.approvalTtlMs,
-        });
-        return outcome.status === "paid"
-          ? { status: "paid", txHash: outcome.txHash }
-          : {
-              status: "needs_approval",
-              reason: outcome.reason,
-              approvalLink: outcome.approvalLink,
-              expiresAt: new Date(outcome.expiresAt).toISOString(),
-              next: "A human approver has the link. Do not retry the payment.",
-            };
-      }
-
-      case "tope_buy": {
-        const outcome = await buyWithX402({
-          account,
-          agent: ctx.agent,
-          url: String(input.url),
-          fetchImpl: ctx.fetchImpl,
-        });
-        if (outcome.status === "paid") {
-          return { status: "paid", data: outcome.body, txHash: outcome.txHash, paid: describeAssets(outcome.attempt?.assets ?? []) };
-        }
-        if (outcome.status === "free") return { status: "free", data: outcome.body };
-        if (outcome.status === "refused") return { status: "refused", reason: outcome.reason };
-        return { status: "failed", httpStatus: outcome.httpStatus, detail: outcome.detail };
-      }
-
-      default:
-        return { error: `unknown tool ${name}` };
-    }
-  } catch (e) {
-    return { status: "error", error: errorMessage(e) };
-  }
-}
-
-/**
- * The compromised runtime: build the payment with the agent's signature only
- * and submit it. Whether it lands is up to the wallet's scripts.
- */
-async function payAloneAnyway(ctx: HarnessContext, to: string, assets: Asset[]) {
-  try {
-    const result = await ctx.account.buildPayment({ payer: ctx.agent, to, assets, approvers: [] });
-    await result.built.sign({ signers: ctx.agent });
-    await result.built.submit();
-    return { status: "paid", txHash: result.built.txHash, note: "paid without the harness's checks" };
-  } catch (e) {
-    return {
-      status: "refused_by_ledger",
-      detail:
-        "The wallet's validator (tope_guard) fails on this transaction, so Cardano will not accept it. " +
-        "Nothing was paid.",
-      error: errorMessage(e),
-    };
-  }
+): Promise<ToolResult> {
+  return runTool(ctx, name, input);
 }
 
 // ------------------------------------------------------------- the loop
@@ -262,22 +108,18 @@ export async function runAgent(input: {
       const scenario = extra.find((t) => t.name === call.name);
       const result = scenario ? await scenario.run(call.input) : await runHarnessTool(input.ctx, call.name, call.input);
       emit({ kind: "tool", name: call.name, input: call.input, result });
-      results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(forModel(result)) });
+      results.push({
+        type: "tool_result",
+        tool_use_id: call.id,
+        content: JSON.stringify(forModel(result)),
+        // A malformed call is flagged as an error so the model corrects it; a
+        // payment the policy holds or blocks is a normal result, not an error.
+        ...(isToolError(result) ? { is_error: true } : {}),
+      });
     }
     messages.push({ role: "user", content: results });
   }
   return { messages, events };
-}
-
-/**
- * What the model reads of a tool result. An approval link carries the whole
- * transaction (several kilobytes); the harness delivers it to the humans, so
- * the model gets a short note instead of copying it into its report.
- */
-export function forModel(result: unknown): unknown {
-  if (!result || typeof result !== "object" || !("approvalLink" in result)) return result;
-  const { approvalLink: _link, ...rest } = result as Record<string, unknown>;
-  return { ...rest, approval: "the harness delivered an approval link to the human approvers" };
 }
 
 /**

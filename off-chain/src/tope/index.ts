@@ -7,5 +7,8 @@ export * from "./x402-buy.js";
 export * from "./x402-facilitator.js";
 export * from "./x402-mesh.js";
 export * from "./x402-local-seller.js";
+export * from "./notifier.js";
+export * from "./tools.js";
 export * from "./harness.js";
+export * from "./untrusted.js";
 export * from "./scenario.js";

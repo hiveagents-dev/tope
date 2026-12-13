@@ -2,6 +2,7 @@ import type { Asset, MeshWallet } from "@meshsdk/core";
 
 import type { TopeAccount } from "./account.js";
 import { describeUnit, LOVELACE, needsApproval, payeeOf } from "./guard.js";
+import { paymentMessageLines } from "./memo.js";
 import { approvalLink, type PendingPayment } from "./pending.js";
 
 // What an AI agent does with a Tope account, shared by the CLI and the MCP
@@ -16,7 +17,10 @@ export type PaymentOutcome =
       approvalLink: string;
       expiresAt: number;
       txHash: string;
-    };
+    }
+  // The wallet already paid this reference in an earlier run: nothing was
+  // signed this time. `txHash` is the earlier payment.
+  | { status: "already_paid"; reference: string; txHash: string };
 
 /** Lovelace and units → Mesh assets, e.g. `{ lovelace: 5_000_000n }`. */
 export function toAssetList(amounts: Record<string, bigint>): Asset[] {
@@ -30,6 +34,10 @@ export function toAssetList(amounts: Record<string, bigint>): Asset[] {
  * own; past it, the agent signs its part and returns a link a human opens to
  * co-sign. A payment the chain would refuse anyway (over the daily budget,
  * not enough funds) throws before anything is signed.
+ *
+ * With a `reference`, a payment this wallet already made for it (in its last
+ * `PAID_REFERENCE_SCAN` transactions) returns `already_paid` and nothing is
+ * signed. The reference and the memo are written into the transaction.
  */
 export async function pay(input: {
   account: TopeAccount;
@@ -37,11 +45,26 @@ export async function pay(input: {
   to: string;
   assets: Asset[];
   memo?: string;
+  /**
+   * The payer's own id for what is being paid (an invoice number, an order
+   * id). It is written into the transaction, and a reference this wallet has
+   * already paid is not paid again.
+   */
+  reference?: string;
   dashboardUrl: string;
   /** How long approvers have, for a payment that needs them. */
   approvalTtlMs?: number;
 }): Promise<PaymentOutcome> {
   const { account } = input;
+  // A bad reference or an oversized memo fails here, before any chain read.
+  paymentMessageLines({ reference: input.reference, memo: input.memo });
+  if (input.reference !== undefined) {
+    // The agent's memory across runs is the chain: a reference this wallet
+    // already paid is not paid again, and nothing is signed. If the history
+    // cannot be read this throws, and nothing is paid.
+    const earlier = await account.findPaidReference(input.reference);
+    if (earlier) return { status: "already_paid", reference: input.reference, txHash: earlier.txHash };
+  }
   const preview = needsApproval(
     Object.fromEntries(input.assets.map((a) => [a.unit, BigInt(a.quantity)])),
     account.policy.allowances,
@@ -53,6 +76,10 @@ export async function pay(input: {
     to: input.to,
     assets: input.assets,
     ttlMs: preview.required ? input.approvalTtlMs : undefined,
+    // Both go into the transaction, under the agent's signature: an approver
+    // reads the memo from there, not from the link.
+    reference: input.reference,
+    memo: input.memo,
   });
   await result.built.sign({ signers: input.agent });
 
@@ -68,6 +95,7 @@ export async function pay(input: {
     assets: input.assets,
     reason: result.reason ?? "approval required",
     memo: input.memo ?? "",
+    ...(input.reference !== undefined && { reference: input.reference }),
     createdAt: Date.now(),
     expiresAt: result.expiresAt,
     tx: result.built.toJSON(),

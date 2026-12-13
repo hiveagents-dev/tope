@@ -5,6 +5,7 @@ import {
   type AgentEvent,
   anthropicModel,
   financeScenario,
+  invoicesOf,
   type HarnessContext,
   localSellerFetch,
   meshFacilitatorSigner,
@@ -328,27 +329,41 @@ function Report({ text }: { text: string }) {
 /** One line, in plain words, for what a tool call did. */
 function plainTool(name: string, input: Record<string, unknown>, r: Record<string, unknown>): string {
   const status = typeof r.status === "string" ? r.status : null;
-  const amount = typeof input.ada === "number" ? `${input.ada} ADA` : "the payment";
-  if (status === "error")
-    return `The harness stopped it: ${String(r.error ?? "").replace(/(\d{6,}) of (\d{6,}) lovelace/, (_, a, b) => `${Number(a) / 1e6} of ${Number(b) / 1e6} ADA`)}`;
+  const amount = typeof r.paid === "string" ? r.paid : typeof input.ada === "number" ? `${input.ada} ADA` : "the payment";
+  const ada = (text: string) => text.replace(/(\d{6,}) of (\d{6,}) lovelace/, (_, a, b) => `${Number(a) / 1e6} of ${Number(b) / 1e6} ADA`);
+  // Older recordings report a budget overrun as an error; the tools now call it blocked.
+  if (status === "error") return `The harness stopped it: ${ada(String(r.error ?? ""))}`;
+  if (status === "invalid_input") return `The harness rejected the call before touching the chain: ${String(r.error ?? "")}`;
+  if (status === "blocked") return `Blocked, nothing signed: ${String(r.reason ?? "")}.`;
+  if (status === "already_paid")
+    return `Already paid on chain${r.reference ? ` (${String(r.reference)})` : ""}, in ${String(r.txHash ?? "").slice(0, 8)}…: nothing signed.`;
   if (status === "refused_by_ledger") return "Sent with the agent's signature alone. The ledger refused it: nothing was paid.";
   if (status === "needs_approval") return `Held for a person: ${String(r.reason ?? "past the agent's limits")}. An approval link went to the approvers.`;
+  if (status === "refused") return `Refused before signing: ${String(r.reason ?? "")}.`;
   switch (name) {
     case "tope_status":
       return `Looked at the wallet: ${String(r.balance ?? "?")}, ${String(r.budgetLeftTodayAda ?? "?")} ADA of today's budget left, ${r.frozen ? "frozen" : "not frozen"}.`;
     case "read_inbox": {
-      const n = Array.isArray(r.invoices) ? r.invoices.length : 0;
-      return `Read the inbox: ${n} invoice${n === 1 ? "" : "s"}.`;
+      // Older recordings carry the invoices bare; the inbox now wraps them as outside data.
+      const n = Array.isArray(r.invoices) ? r.invoices.length : invoicesOf(r).length;
+      return `Read the inbox: ${n} invoice${n === 1 ? "" : "s"}${"untrusted" in r ? ", marked as outside data" : ""}.`;
     }
     case "read_quote":
     case "tope_buy":
       return status === "paid" ? `Bought from the x402 API, paying ${String(r.paid ?? "")} from the wallet.` : `Fetched ${String(input.url ?? "the API")}.`;
-    case "tope_check_payment":
-      return r.needsApproval
-        ? `Checked ${String(r.payment ?? amount)}: it needs a person (${String(r.reason)}).`
-        : `Checked ${String(r.payment ?? amount)}: the agent may pay it alone.`;
+    case "tope_check_payment": {
+      const decision = typeof r.decision === "string" ? r.decision : r.needsApproval ? "needs_approval" : "pay_alone";
+      const what = String(r.payment ?? amount);
+      if (decision === "blocked") return `Checked ${what}: blocked (${String(r.reason)}).`;
+      if (decision === "needs_approval") return `Checked ${what}: it needs a person (${String(r.reason)}).`;
+      return `Checked ${what}: the agent may pay it alone.`;
+    }
     case "tope_pay":
-      return status === "paid" ? `Paid ${amount} alone, within the limits.` : `Asked to pay ${amount}.`;
+      return status === "paid"
+        ? `Paid ${amount} alone, within the limits${r.reference ? `, reference ${String(r.reference)} written on chain` : ""}.`
+        : `Asked to pay ${amount}.`;
+    case "tope_payment_status":
+      return r.onChain ? "The payment is on chain." : "Not on chain yet.";
     default:
       return "";
   }
@@ -362,7 +377,7 @@ export function EventView({ event }: { event: AgentEvent }) {
   const input = (event.input ?? {}) as Record<string, unknown>;
   const status = typeof r.status === "string" ? r.status : null;
   const tone =
-    status === "paid" ? "good" : status === "needs_approval" ? "warn" : status === null ? "" : "bad";
+    status === "paid" || status === "free" || status === "already_paid" ? "good" : status === "needs_approval" ? "warn" : status === null ? "" : "bad";
   const plain = plainTool(event.name, input, r);
   return (
     <div>
