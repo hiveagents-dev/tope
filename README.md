@@ -178,6 +178,7 @@ Only this is the project's own work; the rest comes from the tools listed in
 | `frontend/` | The dashboard, with the Agent page |
 | `site/index.html` | The project's site |
 | `spec/tope.md` | The protocol specification |
+| `docs/ARCHITECTURE.md`, `docs/adr/` | The architecture as built, reviewed as an agent system (harness, context, memory, human in the loop, hardening, open gaps), and 11 decision records |
 
 ### Reference scripts
 
@@ -334,7 +335,9 @@ The reference scripts sit at the admin's address
   resource server and facilitator code, without an HTTP hop). The devnet test
   runs the same pieces behind a real HTTP server.
 
-More, with the test behind each claim: [`docs/SECURITY.md`](docs/SECURITY.md).
+More, with the test behind each claim: [`docs/SECURITY.md`](docs/SECURITY.md). How the
+parts fit and why, with the gaps still open: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+and the decision records in [`docs/adr/`](docs/adr/).
 
 ## Pitch
 

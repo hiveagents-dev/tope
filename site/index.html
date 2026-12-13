@@ -260,7 +260,7 @@
       </div>
       <div class="route">
         <h2>Building an agent that pays</h2>
-        <p>Give it four tools over MCP. It pays within limits, buys from x402 APIs, and asks a person for the rest.</p>
+        <p>Give it five tools over MCP. It pays within limits, buys from x402 APIs, and asks a person for the rest.</p>
         <ul>
           <li><a href="#build">The MCP server and its tools</a></li>
           <li><a href="#x402">x402 from a smart wallet</a></li>
@@ -370,7 +370,7 @@
     <section class="block" id="build">
       <div class="split">
         <div>
-          <h2 class="big">For agent builders: four tools over MCP</h2>
+          <h2 class="big">For agent builders: five tools over MCP</h2>
           <p class="muted">The MCP server holds only the agent's key. Limits, approvals and the kill switch belong to
             people, in the dashboard.</p>
           <ul class="tools">
@@ -378,6 +378,7 @@
             <li><code>tope_check_payment</code>: would this need a person, and why</li>
             <li><code>tope_pay</code>: pays within the limits, or returns an approval link</li>
             <li><code>tope_buy</code>: fetches an x402 API and pays it from the wallet</li>
+            <li><code>tope_payment_status</code>: whether a payment landed, for instance after an approval</li>
           </ul>
         </div>
         <div>
