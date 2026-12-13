@@ -132,6 +132,31 @@ export function guardHash(p: GuardParams, blueprint?: Blueprint | null): string 
   return resolveScriptHash(script.code, script.version);
 }
 
+// ---------------------------------------------------------- deposit guard
+
+/** Parameters of `tope_deposit`: who may add funds to one wallet. */
+export type DepositGuardParams = {
+  walletHash: string;
+  walletTokenName: string;
+  /** Payment key hashes that may deposit (the admin and the approvers). */
+  depositors: string[];
+};
+
+/**
+ * The deposit guard parameterised for one wallet: a depositor script that
+ * lets a deposit through only when one of `depositors` signs it.
+ */
+export function depositGuardScript(p: DepositGuardParams, blueprint: Blueprint | null = bundledBlueprint): PlutusScript {
+  if (!blueprint) throw new Error("No blueprint bundled: build the on-chain component first");
+  if (p.depositors.length === 0) throw new Error("Invalid deposit guard: it needs at least one depositor");
+  const code = applyParamsToScript(
+    findValidator(blueprint, "tope_deposit.withdraw"),
+    [scriptCredential(p.walletHash), p.walletTokenName, p.depositors],
+    "Mesh",
+  );
+  return { code, version: "V3" };
+}
+
 /** Net outflow per unit: what leaves the wallet in one payment. */
 export type Outflow = Record<string, bigint>;
 

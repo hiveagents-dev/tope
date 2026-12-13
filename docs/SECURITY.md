@@ -38,7 +38,9 @@ The statements are in [`spec/tope.md`](../spec/tope.md#6-invariants). Aiken test
 ignored, the allowance off by one or doubled, the payee list skipped, signers' change unchecked, the outflow's sign
 flipped, the quorum lowered, repeated approvers counted twice, each parameter check removed, …) and re-runs the
 guard's tests. A mutant is killed when a test fails. The first run killed 18 of 19: no test pinned an approver
-listed twice in the policy. Two tests now do, and all 19 are killed. The per-mutant result is written to
+listed twice in the policy. Two tests now do, and all 19 are killed. The same run mutates
+`lib/tope/deposit.ak` (4 mutants: anyone may deposit, every depositor must sign, any signature is enough, an empty
+depositor list accepted): all killed, 23 of 23 in total. The per-mutant result is written to
 `on-chain/build/mutants.json`.
 
 ## Attacks on the agent
@@ -56,6 +58,7 @@ listed twice in the policy. Two tests now do, and all 19 are killed. The per-mut
 | An approval link built to exhaust the approver's browser, or with malformed fields | Size bounded before and while inflating (200 KB encoded, 1 MB decoded); every field's shape checked | `approval.test.ts` |
 | A policy that defeats the account: the agent as approver, as admin, or on its own payee list; an unreachable quorum | `policyProblems` refuses it in `createAccount`, before anything is submitted; the dashboard shows why | `policy.test.ts` |
 | A script injected into the dashboard, to read keys kept in the browser | Content security policy on the built dashboard and the site: only the page's own scripts run; no inline script, no `eval` | `frontend/vite.config.ts`, `site/index.html` |
+| An outsider deposits to move the wallet's UTxO under a pending approval, to outrun the agent, or to fill the wallet with junk tokens | `tope_deposit`: a deposit needs a depositor's signature; leaving the script out fails the wallet | `deposit.test.ak` (7); `tope.integration.test.ts` (an outsider's and the agent's deposits refused off chain; hand-built outsider deposits refused by the chain, with and without the script) |
 | The approval link's memo edited on the way to the approver | The memo is read from the transaction, checked against the body's metadata hash; the page blocks a link whose copy differs | `tope.integration.test.ts` (tamper check); `ApproveView` |
 | An approval built on a wallet UTxO that was spent since | `pay()` waits for each payment's block before the next build; the approval page says when a request is out of date | `agent.integration.test.ts` (refusals are the validator's, not a stale input's) |
 | A malformed tool call (wrong network, bad checksum, negative or over-precise amount) | zod validation and an address check before any chain call | `tools.test.ts` |
@@ -92,12 +95,11 @@ the scripted naive model on all 15. Run a real model with `just -f off-chain/Jus
   path (the dashboard's "Add funds", `tope deposit`) joins the wallet. ContractsLibrary's wallet spends only the
   UTxO holding its NFT, so a plain transfer creates an output no path can spend: the funds are lost. The dashboard
   says so next to the address.
-- **Deposits are open.** Anyone can deposit. Each deposit spends the wallet's single UTxO, so it invalidates
-  approvals waiting for a signature (the approver's page reports them as out of date) and competes with the agent's
-  payments; many deposits push older payments out of the duplicate check's 100-transaction window; many junk tokens
-  make the wallet UTxO heavier until spends no longer fit. The attacker pays a fee per deposit and takes nothing;
-  the admin's `Close` recovers every asset. The fix is a depositor script (the library's `depositors` map) that
-  requires a member's signature; it is the first on-chain item after the hackathon.
+- **Deposits need a depositor's signature in accounts opened from 13 December 2026** (`tope_deposit`, ADR 0016).
+  Accounts opened earlier, the reference account on preprod among them, have no depositor script: anyone can deposit
+  into them, and each deposit moves the wallet's single UTxO (pending approvals go out of date, payments compete,
+  junk tokens weigh on the UTxO). The attacker pays a fee per deposit and takes nothing; the admin's `Close` recovers
+  every asset. Reopen such an account to get the guard.
 - **Native tokens have no daily cap.** The library's period limit covers ADA. With a token allowance, a compromised
   agent could repeat payments within it, to listed payees, block after block. The dashboard creates ADA allowances
   only; `policyProblems` warns on a token allowance.

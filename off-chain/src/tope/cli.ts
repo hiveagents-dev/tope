@@ -68,6 +68,8 @@ type PolicyFile = {
   quorum?: number;
   allowanceAda: number;
   tokenAllowances?: { unit: string; max: string }[];
+  /** Required with tokenAllowances: tokens have no daily cap on chain. */
+  acceptUncappedTokenAllowances?: boolean;
   dailyBudgetAda?: number;
   feeCapAda?: number;
   /** Addresses the agent may pay alone; absent or empty means anyone. */
@@ -124,9 +126,10 @@ async function main(): Promise<void> {
         network: t.network,
         admin,
         policy: policyFrom(file),
+        acceptUncappedTokenAllowances: file.acceptUncappedTokenAllowances === true,
         submit: submitWith(t, admin),
         onStep: (step, d) => {
-          console.log(`✓ ${step} on chain`);
+          console.log(`✓ ${step === "deposits" ? "deposits restricted to the admin and approvers" : `${step} on chain`}`);
           if (step === "wallet") saveDeployment(t.deploymentPath, d as never);
         },
       });
@@ -231,9 +234,8 @@ async function main(): Promise<void> {
     case "close": {
       const a = account();
       const admin = await walletFrom(t);
-      const built = await a.close(admin);
-      await submitWith(t, admin)(built);
-      console.log(`✓ closed; funds returned to the admin (${built.txHash})`);
+      const txHash = await a.closeAccount(admin, submitWith(t, admin));
+      console.log(`✓ closed; funds returned to the admin (${txHash})`);
       return;
     }
     default:

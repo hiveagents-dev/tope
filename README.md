@@ -69,6 +69,7 @@ its own. On every spend the wallet runs its delegated spender scripts:
 | Script | From | What it enforces |
 |---|---|---|
 | **`tope_guard`** | **new in this project** | Per-asset allowance per payment for the agent alone, and an optional list of payees it may pay (merchants, API providers, an escrow script); past the allowance, to anyone else, or for an asset with no allowance, `quorum` distinct approvers must sign; while the kill switch is on, every spend needs them |
+| **`tope_deposit`** | **new in this project** | A deposit needs the signature of one of the account's depositors (its admin and approvers), so no outsider can move the wallet's UTxO under a pending approval or fill it with junk tokens |
 | `fee_cap` | ContractsLibrary | No spend can burn the wallet's ADA through its fee |
 | `lovelace_spending_period_limit` | ContractsLibrary | A hard daily ADA budget, approvals included |
 
@@ -195,7 +196,8 @@ Only this is the project's own work; the rest comes from the tools listed in
 | Where | What |
 |---|---|
 | `on-chain/validators/tope_guard.ak`, `on-chain/lib/tope/guard.ak` | The guard validator and its rule |
-| `on-chain/lib/tope/guard.test.ak`, `on-chain/scripts/mutate.py` | 41 tests, and a mutation test (19 of 19 mutants killed, [`docs/SECURITY.md`](docs/SECURITY.md)): allowances, payee lists (the agent routing wallet funds to itself through its change), approvals, quorum, kill switch, forged control UTxO, split payments, value parked at the wallet address, and 5 property tests |
+| `on-chain/validators/tope_deposit.ak`, `on-chain/lib/tope/deposit.ak` | The deposit guard and its rule |
+| `on-chain/lib/tope/guard.test.ak`, `on-chain/scripts/mutate.py` | 48 tests (41 on the spending guard, 7 on the deposit guard), and a mutation test (23 of 23 mutants killed, [`docs/SECURITY.md`](docs/SECURITY.md)): allowances, payee lists (the agent routing wallet funds to itself through its change), approvals, quorum, kill switch, forged control UTxO, split payments, value parked at the wallet address, and 5 property tests |
 | `off-chain/src/tope/account.ts` | `TopeAccount`: composes the library's smart wallet, Settings, fee cap and period limit with the guard; account creation; payments that read every script by reference |
 | `off-chain/src/tope/guard.ts`, `pending.ts`, `agent.ts`, `memo.ts` | Guard bindings and the off-chain mirror of its rule; approval links; the agent's payment flow; the invoice reference and memo signed into each payment |
 | `off-chain/src/tope/tools.ts`, `notifier.ts`, `harness.ts`, `untrusted.ts`, `scenario.ts` | The agent's five tools (one registry, runtime validation), approval delivery, the agent loop (Claude or a scripted model), outside data marked as untrusted, and the finance demo |
@@ -207,7 +209,7 @@ Only this is the project's own work; the rest comes from the tools listed in
 | `frontend/` | The dashboard: overview, approvals, the agent, the recorded runs, the injection evals |
 | `site/index.html` | The project's site |
 | `spec/tope.md` | The protocol specification |
-| `docs/ARCHITECTURE.md`, `docs/adr/` | The architecture as built, reviewed as an agent system (harness, context, memory, human in the loop, hardening, open gaps), and 15 decision records |
+| `docs/ARCHITECTURE.md`, `docs/adr/` | The architecture as built, reviewed as an agent system (harness, context, memory, human in the loop, hardening, open gaps), and 16 decision records |
 
 ### Reference scripts
 
@@ -361,12 +363,13 @@ The reference scripts sit at the admin's address
   ADA. A token (a stablecoin, say) with a per-payment allowance has no daily
   cap yet, so an agent could repeat payments under that allowance. Tokens
   without an allowance, the default, always need the approvers.
-- ContractsLibrary is pre-release and not audited; neither is `tope_guard`.
+- ContractsLibrary is pre-release and not audited; neither are `tope_guard` and `tope_deposit`.
 - **Never send funds to the wallet's address with a plain transfer**: use the
   dashboard's "Add funds" or `tope deposit`. The wallet spends only the UTxO
   holding its NFT, so a plain transfer is lost for good.
-- Deposits are open to anyone, native tokens have no daily cap, and single
-  keys (the admin, one approver at quorum 1) hold a lot of power:
+- Accounts opened before the deposit guard (the reference account among
+  them) accept deposits from anyone, native tokens have no daily cap, and
+  single keys (the admin, one approver at quorum 1) hold a lot of power:
   [`docs/SECURITY.md`](docs/SECURITY.md) says what each means and what to do.
 - An approval link carries the agent's half-signed transaction; it is valid
   until the transaction's upper bound (30 minutes by default), and only while
@@ -400,7 +403,7 @@ on Cardano, the revenue model and when it covers its costs. Built from
 
 ```
 tope/
-├── on-chain/      Aiken: tope_guard and its tests (ContractsLibrary v0.2.0)
+├── on-chain/      Aiken: tope_guard, tope_deposit and their tests (ContractsLibrary v0.2.0)
 ├── off-chain/     MeshJS: the Tope library, CLI and MCP server
 ├── frontend/      Vite + React dashboard
 ├── pitch/         The pitch PDF and its source

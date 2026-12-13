@@ -392,6 +392,8 @@ function AccountView(props: {
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<{ label: string; tx: string } | null>(null);
   const [depositAda, setDepositAda] = useState("50");
+  // Whether the wallet on chain lists the deposit guard (null: not read yet).
+  const [guardOn, setGuardOn] = useState<boolean | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -401,6 +403,7 @@ function AccountView(props: {
         account.budgetLeft(),
       ]);
       setSnap({ balance, frozen, budgetLeft });
+      setGuardOn(await account.depositGuardActive().catch(() => null));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -416,6 +419,9 @@ function AccountView(props: {
   const policy = account.policy;
   const isAdmin = wallet?.keyHash === account.deployment.adminKeyHash;
   const isApprover = wallet ? policy.approvers.includes(wallet.keyHash) : false;
+  // Accounts opened with a depositor list accept funds only from those keys.
+  const restricted = (policy.depositors?.length ?? 0) > 0 && guardOn !== false;
+  const mayDeposit = !restricted || (wallet ? policy.depositors!.includes(wallet.keyHash) : false);
 
   const run = async (label: string, fn: () => Promise<string>) => {
     setBusy(label);
@@ -519,7 +525,7 @@ function AccountView(props: {
             <input value={depositAda} onChange={(e) => setDepositAda(e.target.value)} inputMode="decimal" />
             <span className="muted">ADA</span>
             <button
-              disabled={!wallet || !!busy}
+              disabled={!wallet || !!busy || !mayDeposit}
               onClick={() =>
                 run("Deposited", async () =>
                   signSubmitWait(
@@ -535,6 +541,34 @@ function AccountView(props: {
             </button>
           </div>
           {!wallet && <p className="muted small">Connect a wallet to deposit.</p>}
+          {wallet && !mayDeposit && (
+            <p className="muted small">Only this account's admin and approvers may add funds. Connect one of them.</p>
+          )}
+          <p className="muted small">
+            {restricted
+              ? "Deposits are checked on chain: only the admin and the approvers can add funds."
+              : (policy.depositors?.length ?? 0) > 0
+                ? "The deposit guard is not on yet: until it is, anyone can deposit into this wallet."
+                : "This account was opened before deposits were restricted: anyone can deposit into it."}
+          </p>
+          {(policy.depositors?.length ?? 0) > 0 && guardOn === false && isAdmin && (
+            <button
+              className="ghost small-button"
+              style={{ marginLeft: 0 }}
+              disabled={!!busy}
+              onClick={() =>
+                run("Deposits restricted", async () => {
+                  let txHash = "";
+                  await account.restrictDeposits(wallet!.wallet, async (built) => {
+                    txHash = await signSubmitWait(built, wallet!);
+                  });
+                  return txHash;
+                })
+              }
+            >
+              Restrict deposits now
+            </button>
+          )}
         </article>
       </div>
 
@@ -589,6 +623,11 @@ function AccountView(props: {
               <td className="mono">{short(account.deployment.adminKeyHash, 10)}</td>
               <td>freezes, changes the floor, closes the account</td>
             </tr>
+            <tr>
+              <td>Deposits</td>
+              <td className="mono">{restricted ? `${policy.depositors!.length} key${policy.depositors!.length > 1 ? "s" : ""}` : "anyone"}</td>
+              <td>{restricted ? "only the admin and approvers may add funds, checked on chain" : "open: this account predates the deposit guard"}</td>
+            </tr>
           </tbody>
         </table>
         {isApprover && <p className="muted small">Payments waiting for you arrive as links from the agent.</p>}
@@ -628,7 +667,7 @@ function AccountView(props: {
               disabled={!!busy}
               onClick={() => {
                 if (!confirm("Close the account? Every asset goes back to the admin wallet and the agent loses access.")) return;
-                void run("Account closed", async () => signSubmitWait(await account.close(wallet!.wallet), wallet!));
+                void run("Account closed", async () => account.closeAccount(wallet!.wallet, (built) => signSubmitWait(built, wallet!)));
               }}
             >
               Close account

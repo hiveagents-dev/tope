@@ -77,7 +77,9 @@ The gift card example this project was generated with has been replaced by
 **Tope**, an AI agent's smart wallet with limits the ledger enforces. Read
 [`spec/tope.md`](spec/tope.md) first.
 
-- On-chain, the only validator here is `tope_guard` (`on-chain/validators/tope_guard.ak`,
+- On-chain there are two validators. `tope_deposit` (`on-chain/validators/tope_deposit.ak`,
+  rule in `on-chain/lib/tope/deposit.ak`) is a withdraw-0 depositor script: a
+  deposit needs a depositor's signature. The main one is `tope_guard` (`on-chain/validators/tope_guard.ak`,
   rule in `on-chain/lib/tope/guard.ak`), a withdraw-0 spender script for a
   contracts-library smart wallet.
 - The smart wallet, both Settings instances (`settings` for the wallet's

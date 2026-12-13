@@ -23,6 +23,7 @@ puts them together.
 | [0013](0013-tool-registry.md) | One tool registry with runtime validation; approvals delivered by a notifier | Accepted |
 | [0014](0014-untrusted-data-and-evals.md) | Outside data in an untrusted envelope; injection evals score model and money apart | Accepted |
 | [0015](0015-approver-verifies-the-bytes.md) | The approver's side believes only the signed bytes and measures everything leaving the wallet | Accepted |
+| [0016](0016-deposit-guard.md) | Deposits need a depositor's signature (`tope_deposit`) | Accepted |
 
 A new decision gets the next number. A decision that replaces another marks
 the old one "Superseded by NNNN" and links both ways.

@@ -22,7 +22,8 @@ humans allowed.
 | **Agent** | payment key hash, a member of the wallet's M-of-N floor | sign spends; alone, only within its allowances and only to its payees |
 | **Approvers** | payment key hashes, guard parameter (also floor members) | co-sign spends past the allowances, to other payees, or while frozen |
 | **Admin** | payment key hash, wallet parameter and Settings auth | freeze/unfreeze, change the floor, close the account |
-| **Anyone** | none | deposit (the wallet has no depositor scripts) |
+| **Depositors** | payment key hashes, `tope_deposit` parameter (by default the admin and the approvers; never the agent) | add funds |
+| **Anyone** | none | nothing. In an account opened without depositors (before `tope_deposit` existed), deposit |
 
 ## 3. On-chain components
 
@@ -34,9 +35,23 @@ humans allowed.
 | `tope_guard` | **new** | Per-asset per-transaction allowances, payee list, human co-signature, kill switch |
 | `fee_cap` | ContractsLibrary | Caps the fee of every wallet spend |
 | `lovelace_spending_period_limit` | ContractsLibrary (optional) | Hard daily ADA budget, approvals included |
+| `tope_deposit` | **new** | A deposit needs the signature of one of the account's depositors |
 
 All spender scripts are withdraw-0 scripts registered with the wallet at
-mint, keyed in the wallet datum's `spenders` map.
+mint, keyed in the wallet datum's `spenders` map. `tope_deposit` is a
+withdraw-0 script too, keyed in the datum's `depositors` map: the wallet
+invokes it on every `Deposit`.
+
+### `tope_deposit`
+
+Parameters: the wallet's credential, the wallet NFT's name, and
+`depositors: List<VerificationKeyHash>`. Stateless: its entry in the
+`depositors` map stays `0`. `publish` rejects an empty `depositors` list.
+`withdraw` passes iff at least one depositor is among the transaction's
+signatories. Without it, anyone could deposit: each deposit spends the
+wallet's single UTxO, so an outsider could keep cancelling payments that wait
+for an approver, outrun the agent's payments, or add junk tokens until the
+wallet UTxO no longer fits a transaction.
 
 ## 4. `tope_guard`
 
@@ -102,11 +117,13 @@ a script credential (a merchant's escrow, say) can be a payee.
 | Launch config Settings | admin | `settings` mint | one settings NFT per transaction |
 | Launch control Settings | admin | `settings_typed` mint | `frozen = False` |
 | Mint wallet | admin | `smart_wallet` mint; guard, fee cap, budget `publish` | registers the three spender scripts |
+| Restrict deposits | admin | wallet `UpdatePermissions`; `tope_deposit` `publish` | adds the depositor script to the wallet and registers it; its own transaction, to stay under the 16 KB limit |
 | Publish reference scripts | admin | none | optional; outputs at the admin's address |
-| Deposit | anyone | `smart_wallet` spend (`Deposit`) | spenders unchanged |
+| Deposit | a depositor | `smart_wallet` spend (`Deposit`); `tope_deposit` `withdraw` | spenders unchanged; the depositor is a required signer |
 | Pay (agent alone) | agent | wallet `Spend`; guard, fee cap, budget `withdraw` | config and control Settings as reference inputs |
 | Pay (approved) | agent + approvers | same | approvers added as required signers |
 | Freeze / unfreeze | admin | `settings_typed` propose, then apply | two transactions |
+| Open deposits | admin | wallet `UpdatePermissions`; `tope_deposit` `publish` (unregister) | removes the depositor script; required before `Close` |
 | Close | admin | wallet `Close`; scripts `publish` (unregister) | every asset to the admin; deposits refunded |
 
 ## 6. Invariants
@@ -130,13 +147,23 @@ a script credential (a merchant's escrow, say) can be a payee.
 7. **Fees are capped.** The library's `fee_cap` runs on every spend.
 8. **The admin can always recover the funds** with `Close`, which needs no
    other signature.
+9. **Only a depositor can add funds.** A deposit without a depositor's
+   signature fails `tope_deposit`; a deposit that leaves the script out fails
+   the wallet, which requires every depositor script to be invoked. So nobody
+   outside the account can move the wallet's UTxO.
 
 ## 7. Trust and limits
 
 - The approvers decide on the agent's word (the memo in the approval link).
-  The dashboard shows that word as the agent's, and checks that the
-  transaction pays exactly what the link describes, but it cannot know
-  whether the payment is wise.
+  The dashboard shows that word as the agent's, reads it from the signed
+  transaction, and checks that nothing leaves the wallet beyond what the
+  request names, to the named payee and no one else; it cannot know whether
+  the payment is wise.
+- A plain transfer to the wallet's address (not a `Deposit`) creates an
+  output without the wallet's NFT. No path can spend it: the funds are lost.
+  Fund the wallet only through `Deposit`.
+- Native tokens have a per-payment allowance but no daily cap: the library's
+  period limit covers ADA.
 - Within its allowances and its payee list the agent can spend up to the
   daily budget. Without a payee list it can pay anyone. Accounts that must
   never pay anyone else, approvers included, can add the library's

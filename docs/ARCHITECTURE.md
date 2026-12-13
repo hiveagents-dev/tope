@@ -18,7 +18,7 @@ attack to the test that pins it.
 | **Humans keep control** | Past those limits a person signs. Some limits no signature lifts (the daily budget, the kill switch until it is turned off). The admin can always freeze or close. |
 | **Any agent, any client** | The wallet does not care which model or framework runs the agent. The same tools serve an MCP client, the CLI, the dashboard and the tests. |
 | **No backend to trust** | No server holds keys or pending payments. Approvals travel as links; the dashboard is a static site. |
-| **Composed, not reinvented** | One new validator; the wallet, settings, fee cap and daily budget come from ContractsLibrary. |
+| **Composed, not reinvented** | Two small new validators (the spending guard and the deposit guard); the wallet, settings, fee cap and daily budget come from ContractsLibrary. |
 
 Non-goals for this version: judging whether a payment is wise, mainnet, an
 external audit, multi-asset daily budgets.
@@ -60,6 +60,7 @@ safety; the ledger is the only component whose decision is final.
 flowchart TB
   subgraph on-chain["on-chain (Aiken)"]
     guard[tope_guard<br/>NEW: allowance, payees, quorum, kill switch]
+    dep[tope_deposit<br/>NEW: deposits need a depositor's signature]
     sw[smart_wallet<br/>ContractsLibrary]
     fee[fee_cap<br/>ContractsLibrary]
     bud[lovelace_spending_period_limit<br/>ContractsLibrary]
@@ -94,6 +95,7 @@ flowchart TB
 | Path | Role |
 |---|---|
 | `on-chain/lib/tope/guard.ak` | The rule. `validators/tope_guard.ak` wires it as a withdraw-0 spender. |
+| `on-chain/lib/tope/deposit.ak` | Who may add funds. `validators/tope_deposit.ak` wires it as a withdraw-0 depositor. |
 | `off-chain/src/tope/account.ts` | Opens accounts, builds payments, freezes, closes. Measures outflow and the daily budget before building, so a payment the chain would refuse fails before anything is signed. |
 | `off-chain/src/tope/guard.ts` | `needsApproval`, the same rule in TypeScript, so the agent knows before signing whether it needs a person. Changes with `guard.ak` in the same commit (AGENTS.md). |
 | `off-chain/src/tope/agent.ts` | `pay()`: refuses a reference the wallet already paid; within the limits signs, submits and waits for the block; past them signs the agent's half and returns an approval link. |
@@ -113,7 +115,7 @@ flowchart TB
 |---|---|---|---|---|
 | **Model** | nothing | what to attempt | yes: injection, confusion, bugs | the harness checks every attempt |
 | **Harness** | the agent's key only | whether to sign alone, ask a person, or refuse | yes: bugs, compromised host | the ledger runs every rule again |
-| **Ledger** | the funds | whether value moves | not by assumption: the rule is pinned by 41 tests, 19/19 mutants killed | nothing below it; bounded by the policy the admin set |
+| **Ledger** | the funds | whether value moves | not by assumption: the rules are pinned by 48 tests, 23/23 mutants killed | nothing below it; bounded by the policy the admin set |
 
 Defense in depth is tested, not asserted: the devnet test runs a model that
 obeys every injected instruction, then the same run with the harness bypassed
@@ -295,7 +297,7 @@ same wallet UTxO, so at most one can land).
 | Injected scripts in the dashboard | Content security policy on the dashboard and the site | `vite.config.ts`, `site/index.html` |
 | Malformed tool calls | zod validation before any chain call | `tools.ts` |
 | Misconfigured policy | Guard refuses registration (zero or unreachable quorum, negative or duplicate allowance) | `publish` |
-| Weak tests | Mutation testing of the guard: 19/19 killed | `on-chain/scripts/mutate.py` |
+| Weak tests | Mutation testing of both guards: 23/23 killed | `on-chain/scripts/mutate.py` |
 | Untested model behaviour | 15 injection variants, model and money scored apart | `evals/` |
 | Keys in the browser (demo) | Test networks only; the Anthropic key goes only to api.anthropic.com | `AgentView`, `EvalView` |
 
@@ -333,6 +335,14 @@ The first seven are closed:
 | G6 | Untrusted data not marked | The untrusted envelope (6.2, ADR 0014) |
 | G7 | No evaluation suite | 15 variants, model and money scored apart (6.6, ADR 0014) |
 
+A security review the same day added three findings, closed too:
+
+| Finding | Closed by |
+|---|---|
+| The approval page checked one output, from the request's own lists | `approval.ts`: only the signed bytes are believed; everything leaving the wallet is measured (ADR 0015) |
+| Deposits were open to anyone, who could stall the account | `tope_deposit`: a deposit needs a depositor's signature, on chain (ADR 0016); accounts opened earlier stay open |
+| A policy could make the agent its own approver or admin | `policyProblems` refuses it before the account is created |
+
 Open, ranked by risk:
 
 | # | Gap | Why it matters | Next step |
@@ -343,7 +353,6 @@ Open, ranked by risk:
 | G11 | Cost and time limits on the loop | 16 steps and 8000 output tokens per turn bound it loosely | Token and wall-clock budgets per job |
 | G12 | Duplicate check is in the harness, not the ledger | With the harness bypassed, a duplicate invoice is paid twice, within the bound | An on-chain reference set would need state per reference; the daily budget is the backstop |
 | G13 | Memory window | References older than the last 100 wallet transactions are not seen | Paginate further, or index the wallet's history |
-| G15 | Deposits are open | Anyone can deposit: each deposit invalidates pending approvals and competes with payments; junk tokens bloat the wallet UTxO; plain transfers to the address are lost | A depositor script requiring a member's signature (the library's `depositors` map); until then the dashboard warns and the admin's `Close` recovers funds |
 | G16 | No daily cap for native tokens | With a token allowance, repeated payments within it are not capped per day | A period limit per asset as a spender script; until then token allowances raise a warning and the dashboard creates ADA allowances only |
 | G17 | Single keys hold much power | One approver (quorum 1) or the admin alone can move or re-rule the account | Defaults and docs towards 2+ approvers, hardware wallets, multisig admin; the agent as approver or admin is already refused |
 | G14 | Real-model eval results | The suite is run from the dashboard or CLI with a user's key; results are not yet published per model | Publish a results table per model release |
@@ -367,3 +376,4 @@ Open, ranked by risk:
 | [0013](adr/0013-tool-registry.md) | One tool registry with runtime validation; approvals delivered by a notifier |
 | [0014](adr/0014-untrusted-data-and-evals.md) | Outside data in an untrusted envelope; injection evals score model and money apart |
 | [0015](adr/0015-approver-verifies-the-bytes.md) | The approver's side believes only the signed bytes and measures everything leaving the wallet |
+| [0016](adr/0016-deposit-guard.md) | Deposits need a depositor's signature (`tope_deposit`) |

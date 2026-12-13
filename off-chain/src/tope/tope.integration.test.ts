@@ -6,8 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { hasBundledBlueprint } from "../common.js";
 import { resolveNetwork, waitForTx, waitUntil } from "../node.js";
+import { walletDepositParts } from "@contracts-library/meshjs";
 import {
   createAccount,
+  decodeWalletDatum,
   keyHashOf,
   publishReferenceScripts,
   type TopePolicy,
@@ -117,6 +119,30 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     expect(Object.keys(withRefs.referenceScripts ?? {})).toHaveLength(4);
     const account = new TopeAccount({ provider, network, deployment: withRefs });
     await submit(alice.wallet)(await account.deposit(alice.wallet, lovelace(500n)));
+    //    Only Alice (admin and approver) may add funds. An outsider's deposit
+    //    would move the wallet's UTxO under a pending approval, or fill it
+    //    with junk; the agent is not a depositor either.
+    expect(deployment.policy.depositors).toEqual([alice.keyHash]);
+    await expect(account.deposit(vendor.wallet, lovelace(5n))).rejects.toThrow(/only from the account's admin or approvers/);
+    await expect(account.deposit(agent.wallet, lovelace(5n))).rejects.toThrow(/only from the account's admin or approvers/);
+    //    And the chain refuses it, whatever the off-chain code says: built by
+    //    hand with the library, signed by the outsider alone, the deposit
+    //    guard fails; left out, the wallet itself fails (it must be invoked).
+    const outsiderDeposit = async (withGuard: boolean) => {
+      const walletUtxo = await account.walletUtxo();
+      return new TxBuilder({ network, provider }).build(
+        walletDepositParts({
+          script: account.derived.walletScript,
+          walletUtxo,
+          datum: decodeWalletDatum(walletUtxo.output.plutusData!),
+          deposit: lovelace(5n),
+          depositorScripts: withGuard ? [account.derived.depositGuard!] : [],
+        }),
+        { payer: vendor.wallet },
+      );
+    };
+    await expect(outsiderDeposit(true)).rejects.toThrow();
+    await expect(outsiderDeposit(false)).rejects.toThrow();
     expect(await account.isFrozen()).toBe(false);
     expect(await account.budgetLeft()).toBe(100n * ADA);
 
@@ -261,7 +287,10 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     // While frozen, Alice can still move funds with the agent's key absent:
     // she is a member of the floor and the approver the guard asks for.
     // 7. Alice closes the account and sweeps it.
-    await submit(alice.wallet)(await account.close(alice.wallet));
+    //    The deposit guard is on, so closing takes two transactions.
+    expect(await account.depositGuardActive()).toBe(true);
+    await expect(account.close(alice.wallet)).rejects.toThrow(/deposit guard/);
+    await account.closeAccount(alice.wallet, submit(alice.wallet));
     await expect(account.walletUtxo()).rejects.toThrow(/not found/);
   }, 900_000);
 });

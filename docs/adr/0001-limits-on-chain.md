@@ -34,4 +34,4 @@ check them earlier, but nothing relies on it.
 - Changing a limit is a transaction signed by the admin, not a config edit.
 - Every payment pays for script execution (about 0.59 ADA on preprod with
   scripts read by reference) and is subject to block time.
-- The rule must be right: it is pinned by 41 tests and a mutation run (19/19).
+- The rule must be right: it is pinned by 41 tests and a mutation run (19/19 for the spending guard; 23/23 with the deposit guard of ADR 0016).

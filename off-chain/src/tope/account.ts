@@ -37,6 +37,7 @@ import {
   smartWalletScriptAddress,
   spendingPeriodStateToData,
   walletCloseParts,
+  walletUpdatePermissionsParts,
   walletConfigToData,
   walletDatumToData,
   walletDepositParts,
@@ -60,6 +61,7 @@ import {
 } from "../settings.js";
 import {
   type Allowance,
+  depositGuardScript,
   guardScript,
   LOVELACE,
   needsApproval,
@@ -115,6 +117,13 @@ export type TopePolicy = {
   dailyLovelaceBudget?: bigint;
   /** Maximum fee of any wallet spend. */
   feeCapLovelace: bigint;
+  /**
+   * Payment key hashes that may add funds (the admin and the approvers, not
+   * the agent). With a list, a deposit needs one of their signatures, checked
+   * on chain by `tope_deposit`. Absent or empty, anyone may deposit: accounts
+   * opened before the deposit guard existed are like that.
+   */
+  depositors?: string[];
 };
 
 /**
@@ -140,6 +149,10 @@ export function policyProblems(policy: TopePolicy, adminKeyHash?: string): { err
   else if (policy.quorum > approvers.length) {
     errors.push(`The quorum is ${policy.quorum} but there are only ${approvers.length} distinct approvers.`);
   }
+  if ((policy.depositors ?? []).includes(policy.agentKeyHash)) {
+    errors.push("The agent's key is listed as a depositor. Deposits are for the admin and the approvers.");
+  }
+  if ((policy.depositors ?? []).some((k) => !/^[0-9a-f]{56}$/.test(k))) errors.push("A depositor is not a payment key hash.");
   if ((policy.payees ?? []).some((p) => p.kind === "key" && p.hash === policy.agentKeyHash)) {
     errors.push("The agent's own key is on the payee list. Remove it: the agent has no reason to pay itself.");
   }
@@ -155,10 +168,15 @@ export function policyProblems(policy: TopePolicy, adminKeyHash?: string): { err
   if (!policy.payees || policy.payees.length === 0) {
     warnings.push("No payee list: within its allowance the agent may pay anyone.");
   }
+  if (policy.depositors !== undefined && policy.depositors.length === 0) {
+    warnings.push(
+      "Deposits are open to anyone: an outsider's deposit moves the wallet's UTxO, which cancels payments waiting for approval and can fill the wallet with junk tokens. List the admin and approvers as depositors.",
+    );
+  }
   if (policy.dailyLovelaceBudget === undefined) {
     warnings.push("No daily budget: nothing caps how many payments within the allowance the agent makes in a day.");
   }
-  if (policy.allowances.some((a) => a.unit !== "lovelace" && a.max > 0n)) {
+  if (policy.allowances.some((a) => a.unit !== "lovelace" && a.unit !== "" && a.max > 0n)) {
     warnings.push(
       "A native-token allowance has no daily cap: the daily budget covers ADA only, so a compromised agent could repeat token payments within the allowance to listed payees. Keep token allowances small or leave tokens to approvers.",
     );
@@ -275,6 +293,11 @@ export function deriveAccount(d: TopeDeployment) {
 
   const hash = (s: PlutusScript) => resolveScriptHash(s.code, s.version);
   const spenderScripts = [guard, feeCap, ...(budget ? [budget] : [])];
+  // Who may deposit, when the account restricts it (see `TopePolicy.depositors`).
+  const depositGuard =
+    d.policy.depositors && d.policy.depositors.length > 0
+      ? depositGuardScript({ walletHash, walletTokenName: d.walletTokenName, depositors: d.policy.depositors })
+      : null;
 
   return {
     configScript,
@@ -292,6 +315,8 @@ export function deriveAccount(d: TopeDeployment) {
     budget,
     budgetHash: budget ? hash(budget) : null,
     spenderScripts,
+    depositGuard,
+    depositGuardHash: depositGuard ? hash(depositGuard) : null,
   };
 }
 
@@ -309,6 +334,9 @@ export function initialWalletDatum(a: DerivedAccount): WalletDatum {
       data: spendingPeriodStateToData({ period: 0, accSpend: 0 }),
     });
   }
+  // The deposit guard is added by a second transaction (`setDepositGuard`):
+  // registering it at mint, with the three spenders, would exceed the
+  // 16 KB transaction limit.
   return { spenders, depositors: [] };
 }
 
@@ -540,19 +568,39 @@ export class TopeAccount {
     return max - spent;
   }
 
-  /** Add funds to the wallet. Anyone may deposit. */
+  /**
+   * Add funds to the wallet. When the account lists depositors, the payer
+   * must be one of them: the deposit guard checks the signature on chain, so
+   * an outsider cannot move the wallet's UTxO under a pending approval or
+   * fill it with junk tokens. Accounts without the list accept any deposit.
+   */
   async deposit(payer: TxWallet, assets: Asset[]): Promise<BuiltTx> {
     const walletUtxo = await this.walletUtxo();
     const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
-    return this.builder.build(
+    // The guard applies once the wallet lists it (see `setDepositGuard`).
+    const listed = datum.depositors.some((d) => d.scriptHash === this.derived.depositGuardHash);
+    const guard = listed ? this.derived.depositGuard : null;
+    const parts: PartEntry[] = [
       walletDepositParts({
         script: this.derived.walletScript,
         walletUtxo,
         datum,
         deposit: assets,
+        depositorScripts: guard ? [guard] : [],
       }),
-      { payer },
-    );
+    ];
+    if (guard) {
+      const { changeAddress } = await this.builder.readPayer(payer);
+      const keyHash = keyHashOf(changeAddress);
+      if (!(this.policy.depositors ?? []).includes(keyHash)) {
+        throw new Error(
+          "This wallet accepts deposits only from the account's admin or approvers. Connect one of them to add funds.",
+        );
+      }
+      // The guard reads the transaction's required signers.
+      parts.push([guardPart.pubKey({ keyHash })]);
+    }
+    return this.builder.build(parts, { payer });
   }
 
   /**
@@ -854,8 +902,84 @@ export class TopeAccount {
     return this.builder.restore(json);
   }
 
-  /** The admin closes the account and takes every remaining asset. */
+  /** Whether the wallet on chain lists the deposit guard right now. */
+  async depositGuardActive(): Promise<boolean> {
+    const walletUtxo = await this.walletUtxo();
+    const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
+    return datum.depositors.some((d) => d.scriptHash === this.derived.depositGuardHash);
+  }
+
+  /**
+   * The admin turns the deposit guard on or off: one `UpdatePermissions`
+   * that adds the guard to the wallet's `depositors` map and registers it,
+   * or removes and unregisters it. On: only the account's depositors can add
+   * funds. Off is needed before closing (see `closeAccount`).
+   */
+  async setDepositGuard(admin: TxWallet, on: boolean): Promise<BuiltTx> {
+    const guard = this.derived.depositGuard;
+    const hash = this.derived.depositGuardHash;
+    if (!guard || !hash) throw new Error("This account's policy lists no depositors, so it has no deposit guard.");
+    const walletUtxo = await this.walletUtxo();
+    const datum = decodeWalletDatum(walletUtxo.output.plutusData!);
+    const listed = datum.depositors.some((d) => d.scriptHash === hash);
+    if (listed === on) throw new Error(`The deposit guard is already ${on ? "on" : "off"}.`);
+    return this.builder.build(
+      walletUpdatePermissionsParts({
+        script: this.derived.walletScript,
+        walletUtxo,
+        newDatum: {
+          spenders: datum.spenders,
+          depositors: on ? [{ scriptHash: hash, data: 0 as Data }] : [],
+        },
+        admin: { kind: "key", hash: this.deployment.adminKeyHash },
+        ...(on ? { registerScripts: [guard] } : { deregisterScripts: [guard] }),
+      }),
+      { payer: admin },
+    );
+  }
+
+  /** Wait until the wallet on chain lists the deposit guard, or no longer does. */
+  private async awaitDepositGuard(on: boolean, timeoutMs = 180_000): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const active = await this.depositGuardActive().catch(() => !on);
+      if (active === on) return;
+      if (Date.now() > until) throw new Error("The wallet did not show the deposit guard change in time; check the chain and try again.");
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+  }
+
+  /** Turn the deposit guard on and wait for the chain to show it. */
+  async restrictDeposits(admin: TxWallet, submit: (built: BuiltTx) => Promise<unknown>): Promise<void> {
+    await submit(await this.setDepositGuard(admin, true));
+    await this.awaitDepositGuard(true);
+  }
+
+  /**
+   * Close the account, in as many transactions as it takes: the deposit
+   * guard is removed first when the wallet lists it (unregistering it with
+   * the three spenders would not fit one transaction), then the wallet is
+   * closed. `submit` signs, submits and waits for each. Returns the hash of
+   * the closing transaction.
+   */
+  async closeAccount(admin: TxWallet, submit: (built: BuiltTx) => Promise<unknown>): Promise<string> {
+    if (await this.depositGuardActive()) {
+      await submit(await this.setDepositGuard(admin, false));
+      await this.awaitDepositGuard(false);
+    }
+    const closing = await this.close(admin);
+    await submit(closing);
+    return closing.txHash;
+  }
+
+  /**
+   * The closing transaction alone: the admin takes every remaining asset.
+   * The deposit guard must be off; `closeAccount` does both steps.
+   */
   async close(admin: TxWallet): Promise<BuiltTx> {
+    if (await this.depositGuardActive()) {
+      throw new Error("Remove the deposit guard before closing: use closeAccount, which does both steps.");
+    }
     return this.builder.build(
       walletCloseParts({
         script: this.derived.walletScript,
@@ -973,8 +1097,14 @@ export async function createAccount(input: {
   policy: TopePolicy;
   walletTokenName?: string;
   submit: (built: BuiltTx) => Promise<void>;
+  /**
+   * Native-token allowances have no daily cap on chain (the period limit
+   * covers ADA only). An account with one is refused unless its owner says
+   * here that they accept that.
+   */
+  acceptUncappedTokenAllowances?: boolean;
   /** Called after each step, e.g. to save progress. */
-  onStep?: (step: "settings" | "wallet", deployment: Partial<TopeDeployment>) => void;
+  onStep?: (step: "settings" | "wallet" | "deposits", deployment: Partial<TopeDeployment>) => void;
 }): Promise<TopeDeployment> {
   const builder = new TxBuilder({ network: input.network, provider: input.provider });
   const networkId = networkConfig(input.network).networkId === 1 ? 1 : 0;
@@ -983,6 +1113,20 @@ export async function createAccount(input: {
   // Refuse a policy that defeats the account before anything is submitted.
   const { errors } = policyProblems(input.policy, adminKeyHash);
   if (errors.length > 0) throw new Error(`This policy cannot be used: ${errors.join(" ")}`);
+  if (!input.acceptUncappedTokenAllowances && input.policy.allowances.some((a) => a.unit !== "lovelace" && a.unit !== "" && a.max > 0n)) {
+    throw new Error(
+      "This policy gives the agent a native-token allowance, and tokens have no daily cap: a compromised agent could repeat " +
+        "token payments within the allowance to its listed payees. Leave tokens to the approvers (no token allowance), or " +
+        "accept this explicitly (acceptUncappedTokenAllowances).",
+    );
+  }
+  // Deposits are restricted unless the caller says otherwise: by default the
+  // admin and the approvers may add funds, and nobody else. An explicit empty
+  // list leaves deposits open.
+  const policy: TopePolicy = {
+    ...input.policy,
+    depositors: input.policy.depositors ?? [...new Set([adminKeyHash, ...input.policy.approvers])],
+  };
 
   // Three distinct seeds from the admin's UTxOs, largest first: two for the
   // Settings now, one kept back for the wallet, which the Settings
@@ -1004,7 +1148,7 @@ export async function createAccount(input: {
     walletSeed: walletSeed!,
     configSeed: configSeed!,
     controlSeed: controlSeed!,
-    policy: input.policy,
+    policy,
   };
   const derived = deriveAccount(deployment);
   const same = (u: { txHash: string; outputIndex: number }, ref: OutRef) =>
@@ -1075,6 +1219,20 @@ export async function createAccount(input: {
   );
   await input.submit(walletTx);
   input.onStep?.("wallet", deployment);
+
+  // 3. Restrict deposits to the account's depositors. Until this lands the
+  //    wallet accepts any deposit, as accounts without the guard do; if it
+  //    fails, `restrictDeposits` can be run again on the saved account.
+  if (derived.depositGuard) {
+    const account = new TopeAccount({ provider: input.provider, network: input.network, deployment });
+    const until = Date.now() + 180_000;
+    while (!(await account.walletUtxo().then(() => true, () => false))) {
+      if (Date.now() > until) throw new Error("The new wallet did not appear on chain in time.");
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    await account.restrictDeposits(input.admin, input.submit);
+    input.onStep?.("deposits", deployment);
+  }
   return deployment;
 }
 

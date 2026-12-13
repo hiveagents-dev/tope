@@ -15,7 +15,8 @@ would also need its own audit surface.
 Use the library's smart wallet, both Settings flavours (the floor and the
 kill switch), `fee_cap` and `lovelace_spending_period_limit` as shipped, at
 the same version on-chain (Aiken) and off-chain (`@contracts-library/meshjs`).
-Write exactly one new validator, `tope_guard`, as another withdraw-0 spender.
+Write one new validator, `tope_guard`, as another withdraw-0 spender. (A
+second small one, `tope_deposit`, followed: ADR 0016.)
 
 ## Options
 

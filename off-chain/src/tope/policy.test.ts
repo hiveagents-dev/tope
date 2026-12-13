@@ -61,3 +61,11 @@ describe("a policy is reviewed before an account is opened", () => {
     expect(w.join(" ")).toMatch(/no daily cap/);
   });
 });
+
+describe("who may deposit", () => {
+  it("refuses the agent as a depositor and warns when deposits are left open", () => {
+    expect(policyProblems({ ...good, depositors: [admin, agent] }, admin).errors.join()).toMatch(/depositor/);
+    expect(policyProblems({ ...good, depositors: [] }, admin).warnings.join()).toMatch(/Deposits are open to anyone/);
+    expect(policyProblems({ ...good, depositors: [admin, alice] }, admin)).toEqual({ errors: [], warnings: [] });
+  });
+});

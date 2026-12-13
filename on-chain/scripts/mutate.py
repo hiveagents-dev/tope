@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Mutation test for the guard: does every rule have a test that catches it?
+"""Mutation test for the guards: does every rule have a test that catches it?
 
-Each mutant weakens (or breaks) one rule in lib/tope/guard.ak. For each, the
+Each mutant weakens (or breaks) one rule in lib/tope/guard.ak or
+lib/tope/deposit.ak. For each, the
 script rewrites the file, runs the guard's tests, and restores the file. A
 mutant is *killed* when at least one test fails; a mutant that survives is a
 rule no test pins down. Exit status 1 if any mutant survives or fails to
@@ -18,7 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-GUARD = Path(__file__).resolve().parent.parent / "lib" / "tope" / "guard.ak"
+LIB = Path(__file__).resolve().parent.parent / "lib" / "tope"
+GUARD = LIB / "guard.ak"
+DEPOSIT = LIB / "deposit.ak"
 
 # (what the mutant does, exact text to replace, replacement)
 MUTANTS = [
@@ -66,10 +69,25 @@ MUTANTS = [
 ]
 
 
-def run_tests() -> tuple[str, int, int]:
+# The deposit guard's rules (lib/tope/deposit.ak).
+DEPOSIT_MUTANTS = [
+    ("anyone may deposit",
+     "  list.any(depositors, fn(key) { list.has(signatories, key) })", "  True"),
+    ("every depositor must sign, not one",
+     "  list.any(depositors, fn(key) { list.has(signatories, key) })",
+     "  list.all(depositors, fn(key) { list.has(signatories, key) })"),
+    ("any signature at all is enough",
+     "  list.any(depositors, fn(key) { list.has(signatories, key) })",
+     "  !list.is_empty(signatories) || list.any(depositors, fn(key) { list.has(signatories, key) })"),
+    ("an empty depositor list accepted",
+     "  !list.is_empty(depositors)", "  True"),
+]
+
+
+def run_tests(module: str = "tope/guard") -> tuple[str, int, int]:
     proc = subprocess.run(
-        ["aiken", "check", "-m", "tope/guard"],
-        cwd=GUARD.parent.parent.parent,
+        ["aiken", "check", "-m", module],
+        cwd=LIB.parent.parent,
         capture_output=True,
         text=True,
     )
@@ -82,45 +100,56 @@ def run_tests() -> tuple[str, int, int]:
     return ("killed" if failed > 0 else "survived"), passed, failed
 
 
-def main() -> int:
-    original = GUARD.read_text()
+def mutate(path: Path, module: str, mutants: list, first_id: int) -> list | None:
+    """Run every mutant of one file; None when its baseline does not pass."""
+    original = path.read_text()
 
     def restore(*_):
-        GUARD.write_text(original)
+        path.write_text(original)
         sys.exit(130)
 
     signal.signal(signal.SIGINT, restore)
     signal.signal(signal.SIGTERM, restore)
 
-    baseline, passed, failed = run_tests()
+    baseline, passed, failed = run_tests(module)
     if baseline != "survived" or failed:
-        print(f"baseline must pass first: {baseline}, {passed} passed, {failed} failed")
-        return 1
-    print(f"baseline: {passed} guard tests pass\n")
+        print(f"baseline must pass first ({module}): {baseline}, {passed} passed, {failed} failed")
+        return None
+    print(f"baseline: {passed} tests of {module} pass\n")
 
     results = []
     try:
-        for i, (label, find, replace) in enumerate(MUTANTS, 1):
+        for i, (label, find, replace) in enumerate(mutants, first_id):
             if original.count(find) != 1:
                 results.append((i, label, "not-applied", 0, 0))
                 print(f"M{i:02d} NOT APPLIED  {label}")
                 continue
-            GUARD.write_text(original.replace(find, replace))
-            outcome, p, f = run_tests()
+            path.write_text(original.replace(find, replace))
+            outcome, p, f = run_tests(module)
             results.append((i, label, outcome, p, f))
             print(f"M{i:02d} {outcome.upper():13} {label}  ({f} failing)")
     finally:
-        GUARD.write_text(original)
+        path.write_text(original)
+    print()
+    return results
 
+
+def main() -> int:
+    guard = mutate(GUARD, "tope/guard", MUTANTS, 1)
+    deposit = mutate(DEPOSIT, "tope/deposit", DEPOSIT_MUTANTS, len(MUTANTS) + 1)
+    if guard is None or deposit is None:
+        return 1
+    results = guard + deposit
+    total = len(MUTANTS) + len(DEPOSIT_MUTANTS)
     killed = sum(1 for r in results if r[2] == "killed")
-    print(f"\n{killed} of {len(MUTANTS)} mutants killed")
+    print(f"{killed} of {total} mutants killed")
     report = Path(__file__).resolve().parent.parent / "build" / "mutants.json"
     report.parent.mkdir(exist_ok=True)
     report.write_text(json.dumps(
         [{"id": f"M{i:02d}", "mutant": l, "outcome": o, "failing_tests": f} for i, l, o, _, f in results],
         indent=2,
     ))
-    return 0 if killed == len(MUTANTS) else 1
+    return 0 if killed == total else 1
 
 
 if __name__ == "__main__":

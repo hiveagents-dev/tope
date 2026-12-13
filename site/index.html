@@ -318,8 +318,8 @@
           <p class="muted">Each layer holds when the one before it fails. The agent's key alone can pay only within the
             limits; past them, the transaction needs a person's signature too.</p>
           <div class="facts">
-            <div><b>41</b> tests on the guard, 5 of them property tests</div>
-            <div><b>19 of 19</b> mutants of the guard killed by them</div>
+            <div><b>48</b> on-chain tests, 5 of them property tests</div>
+            <div><b>23 of 23</b> mutants of the two guards killed by them</div>
             <div><b>1,114 bytes</b> per agent payment, scripts read by reference</div>
             <div><b>0.59 ADA</b> fee for that payment on preprod</div>
           </div>
@@ -339,6 +339,7 @@
             <div class="boxes">
               <div class="box"><b>Smart wallet</b>Holds the funds. Spends through withdraw-0 scripts.<span class="src">ContractsLibrary</span></div>
               <div class="box new"><b>tope_guard</b>Allowance per asset, payee list, approver quorum, kill switch.<span class="src">New in Tope</span></div>
+              <div class="box new"><b>tope_deposit</b>Only the admin and approvers can add funds, so no outsider can move the wallet.<span class="src">New in Tope</span></div>
               <div class="box"><b>Daily budget, fee cap</b>At most 100 ADA a day and 3 ADA in fees per payment, here.<span class="src">ContractsLibrary</span></div>
               <div class="box"><b>Settings</b>The wallet's signer floor and the kill switch, changed by the admin.<span class="src">ContractsLibrary</span></div>
             </div>
@@ -439,7 +440,7 @@
       <h2 class="big">What it does not do yet</h2>
       <ul class="limits">
         <li>It runs on preprod. ContractsLibrary is pre-release and Tope has had no external audit.</li>
-        <li>Fund the wallet only with “Add funds”: a plain transfer to its address cannot be spent, ever. Deposits are open to anyone until a depositor rule ships.</li>
+        <li>Fund the wallet only with “Add funds”: a plain transfer to its address cannot be spent, ever. New accounts accept deposits only from their admin and approvers; the reference account predates that rule.</li>
         <li>The daily budget caps ADA. Stablecoins have a per-payment allowance but no daily cap yet.</li>
         <li>x402 payments use the direct transfer method. Masumi escrow needs a key-hash buyer address, which a smart wallet does not have.</li>
         <li>Approvers decide on the agent's word. The page checks the transaction pays what the link says, not whether it is wise.</li>
