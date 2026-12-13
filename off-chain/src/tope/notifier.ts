@@ -56,7 +56,8 @@ export function approvalText(r: ApprovalRequest): string {
     `Why it needs you: ${r.reason}`,
     `What the agent says it is for: ${r.memo || "(no memo)"}`,
     ...(r.reference ? [`Reference: ${r.reference}`] : []),
-    `Approve before ${r.expiresAt}, or it expires unpaid:`,
+    `Approve before ${r.expiresAt}, or it expires unpaid. The page reads the transaction itself and shows`,
+    "everything it takes out of the wallet; sign only if that matches:",
     r.link,
   ].join("\n");
 }

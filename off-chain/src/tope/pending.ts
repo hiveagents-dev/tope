@@ -74,11 +74,60 @@ export async function encodePending(p: PendingPayment): Promise<string> {
   return toBase64Url(await pipe(json, new CompressionStream("deflate-raw") as TransformStream<Uint8Array, Uint8Array>));
 }
 
+// A link comes from outside, so its size is bounded before and while it is
+// inflated: a real request is a few kilobytes, and a crafted one must not be
+// able to exhaust the approver's browser.
+const MAX_ENCODED_CHARS = 200_000;
+const MAX_DECODED_BYTES = 1_000_000;
+
+async function inflateBounded(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes as never]).stream().pipeThrough(
+    new DecompressionStream("deflate-raw") as TransformStream<Uint8Array, Uint8Array>,
+  );
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_DECODED_BYTES) {
+      await reader.cancel();
+      throw new Error("Not a Tope pending payment: it is too large");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+const isText = (v: unknown): v is string => typeof v === "string";
+
 /** Decode what `encodePending` produced. Throws on anything else. */
 export async function decodePending(text: string): Promise<PendingPayment> {
-  const json = await pipe(fromBase64Url(text.trim()), new DecompressionStream("deflate-raw") as TransformStream<Uint8Array, Uint8Array>);
+  const trimmed = text.trim();
+  if (trimmed.length > MAX_ENCODED_CHARS) throw new Error("Not a Tope pending payment: it is too large");
+  const json = await inflateBounded(fromBase64Url(trimmed));
   const p = JSON.parse(new TextDecoder().decode(json)) as PendingPayment;
   if (p?.version !== 1 || p.tx?.kind !== "BuiltTx") throw new Error("Not a Tope pending payment");
+  // Every field is shown to a person or compared against the transaction, so
+  // each must have the shape the page expects.
+  const assetsOk =
+    Array.isArray(p.assets) &&
+    p.assets.length > 0 &&
+    p.assets.length <= 64 &&
+    p.assets.every((a) => a && isText(a.unit) && isText(a.quantity) && /^[0-9]{1,30}$/.test(a.quantity));
+  if (!isText(p.wallet) || !isText(p.to) || !assetsOk || !isText(p.reason) || !isText(p.memo)) {
+    throw new Error("Not a Tope pending payment: a field is missing or malformed");
+  }
+  if (!Number.isFinite(p.expiresAt) || !Number.isFinite(p.createdAt)) {
+    throw new Error("Not a Tope pending payment: its dates are malformed");
+  }
   if (p.reference !== undefined && typeof p.reference !== "string") {
     throw new Error("Not a Tope pending payment: its reference is not text");
   }

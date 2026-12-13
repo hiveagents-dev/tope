@@ -1,6 +1,7 @@
 export * from "./guard.js";
 export * from "./account.js";
 export * from "./pending.js";
+export * from "./approval.js";
 export * from "./agent.js";
 export * from "./x402.js";
 export * from "./x402-buy.js";

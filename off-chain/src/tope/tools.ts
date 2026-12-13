@@ -198,7 +198,8 @@ const referenceField = z
   .optional()
   .describe(
     `The invoice or order id this pays, e.g. INV-201: 1 to ${REFERENCE_MAX_LENGTH} letters, digits and . _ : / # -. ` +
-      "A reference the wallet already paid is not paid again",
+      "A reference the wallet already paid is not paid again, whoever the payee: when two vendors could use the " +
+      "same number, prefix it with the vendor (acme:INV-201)",
   );
 
 const paymentShape = { to: toField, ada: adaField, tokens: tokensField };

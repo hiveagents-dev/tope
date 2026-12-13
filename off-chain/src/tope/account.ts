@@ -117,6 +117,55 @@ export type TopePolicy = {
   feeCapLovelace: bigint;
 };
 
+/**
+ * What is wrong, or weak, in a policy before an account is opened with it.
+ * `errors` would defeat the point of the account (the agent approving itself,
+ * the agent owning the account) and stop `createAccount`. `warnings` are
+ * legitimate set-ups that concentrate power in one key; the dashboard shows
+ * them so the owner chooses them knowingly.
+ */
+export function policyProblems(policy: TopePolicy, adminKeyHash?: string): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const approvers = [...new Set(policy.approvers)];
+  if (!/^[0-9a-f]{56}$/.test(policy.agentKeyHash)) errors.push("The agent's key is not a payment key hash.");
+  if (approvers.some((a) => !/^[0-9a-f]{56}$/.test(a))) errors.push("An approver is not a payment key hash.");
+  if (approvers.includes(policy.agentKeyHash)) {
+    errors.push("The agent's key is also an approver: the agent could approve its own payments. Use a different key for each.");
+  }
+  if (adminKeyHash !== undefined && adminKeyHash === policy.agentKeyHash) {
+    errors.push("The agent's key is also the admin: the agent could change its own limits or close the account. Use a different key.");
+  }
+  if (!Number.isInteger(policy.quorum) || policy.quorum < 1) errors.push("The quorum must be at least 1 approver.");
+  else if (policy.quorum > approvers.length) {
+    errors.push(`The quorum is ${policy.quorum} but there are only ${approvers.length} distinct approvers.`);
+  }
+  if ((policy.payees ?? []).some((p) => p.kind === "key" && p.hash === policy.agentKeyHash)) {
+    errors.push("The agent's own key is on the payee list. Remove it: the agent has no reason to pay itself.");
+  }
+  if (policy.allowances.some((a) => a.max < 0n)) errors.push("An allowance is negative.");
+  if (policy.feeCapLovelace <= 0n) errors.push("The fee cap must be more than zero.");
+
+  if (policy.quorum === 1) {
+    warnings.push("One approver alone can lift the agent's limits. For real funds, require 2 or more approvers on separate devices.");
+  }
+  if (adminKeyHash !== undefined && approvers.includes(adminKeyHash)) {
+    warnings.push("The admin is also an approver: one key can both change the rules and approve payments.");
+  }
+  if (!policy.payees || policy.payees.length === 0) {
+    warnings.push("No payee list: within its allowance the agent may pay anyone.");
+  }
+  if (policy.dailyLovelaceBudget === undefined) {
+    warnings.push("No daily budget: nothing caps how many payments within the allowance the agent makes in a day.");
+  }
+  if (policy.allowances.some((a) => a.unit !== "lovelace" && a.max > 0n)) {
+    warnings.push(
+      "A native-token allowance has no daily cap: the daily budget covers ADA only, so a compromised agent could repeat token payments within the allowance to listed payees. Keep token allowances small or leave tokens to approvers.",
+    );
+  }
+  return { errors, warnings };
+}
+
 type OutRef = { txHash: string; outputIndex: number };
 
 /** Everything needed to re-derive an account. Persist it as JSON. */
@@ -780,6 +829,26 @@ export class TopeAccount {
     return payout;
   }
 
+  /**
+   * What each of these inputs holds on chain, or null when the chain does
+   * not know it. The approver's check reads a transaction's inputs from the
+   * chain with this, never from the request that carries the transaction.
+   */
+  async resolveInputs(
+    refs: { txHash: string; outputIndex: number }[],
+  ): Promise<({ address: string; value: Record<string, bigint> } | null)[]> {
+    return Promise.all(
+      refs.map(async (ref) => {
+        const found = await this.provider.fetchUTxOs(ref.txHash, ref.outputIndex).catch(() => []);
+        const utxo = found.find((u) => u.input.txHash === ref.txHash && u.input.outputIndex === ref.outputIndex);
+        if (!utxo) return null;
+        const value: Record<string, bigint> = {};
+        for (const a of utxo.output.amount) value[a.unit] = (value[a.unit] ?? 0n) + BigInt(a.quantity);
+        return { address: utxo.output.address, value };
+      }),
+    );
+  }
+
   /** Restore a pending payment so an approver can sign it. */
   restore(json: BuiltTxJSON): Promise<BuiltTx> {
     return this.builder.restore(json);
@@ -911,6 +980,9 @@ export async function createAccount(input: {
   const networkId = networkConfig(input.network).networkId === 1 ? 1 : 0;
   const { utxos, changeAddress } = await builder.readPayer(input.admin);
   const adminKeyHash = keyHashOf(changeAddress);
+  // Refuse a policy that defeats the account before anything is submitted.
+  const { errors } = policyProblems(input.policy, adminKeyHash);
+  if (errors.length > 0) throw new Error(`This policy cannot be used: ${errors.join(" ")}`);
 
   // Three distinct seeds from the admin's UTxOs, largest first: two for the
   // Settings now, one kept back for the wallet, which the Settings

@@ -207,7 +207,7 @@ Only this is the project's own work; the rest comes from the tools listed in
 | `frontend/` | The dashboard: overview, approvals, the agent, the recorded runs, the injection evals |
 | `site/index.html` | The project's site |
 | `spec/tope.md` | The protocol specification |
-| `docs/ARCHITECTURE.md`, `docs/adr/` | The architecture as built, reviewed as an agent system (harness, context, memory, human in the loop, hardening, open gaps), and 14 decision records |
+| `docs/ARCHITECTURE.md`, `docs/adr/` | The architecture as built, reviewed as an agent system (harness, context, memory, human in the loop, hardening, open gaps), and 15 decision records |
 
 ### Reference scripts
 
@@ -362,6 +362,12 @@ The reference scripts sit at the admin's address
   cap yet, so an agent could repeat payments under that allowance. Tokens
   without an allowance, the default, always need the approvers.
 - ContractsLibrary is pre-release and not audited; neither is `tope_guard`.
+- **Never send funds to the wallet's address with a plain transfer**: use the
+  dashboard's "Add funds" or `tope deposit`. The wallet spends only the UTxO
+  holding its NFT, so a plain transfer is lost for good.
+- Deposits are open to anyone, native tokens have no daily cap, and single
+  keys (the admin, one approver at quorum 1) hold a lot of power:
+  [`docs/SECURITY.md`](docs/SECURITY.md) says what each means and what to do.
 - An approval link carries the agent's half-signed transaction; it is valid
   until the transaction's upper bound (30 minutes by default), and only while
   the wallet has not spent since: the wallet has one UTxO, so any later

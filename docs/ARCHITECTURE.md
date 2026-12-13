@@ -262,10 +262,16 @@ same wallet UTxO, so at most one can land).
   configured, the link is returned marked for the human ("show this link to
   your approver; do not open it yourself"), since the client is then the only
   channel.
-- **The approver checks what the agent signed.** The approval page restores
-  the transaction, checks it pays exactly the link's amount and payee, reads
-  the reference and memo from the transaction itself (checked against the
-  body's metadata hash), and blocks approval if the link's copy was edited.
+- **The approver checks what the agent signed, all of it.** An approver's
+  signature lifts the allowance and the payee list, so the page (and
+  `tope approve`) believes nothing in a request but the signed bytes. It
+  decodes them again, measures what leaves the wallet the way the guard does
+  (the wallet UTxO in, minus the NFT-bearing wallet output), and refuses
+  unless that is at most what the request names, the named payee gains it, and
+  no other address gains anything; it shows the total leaving the wallet. It reads the reference and memo from
+  the transaction (checked against the body's metadata hash) and blocks
+  approval if the request's copy was edited. The check runs again at the
+  moment of signing (ADR 0015).
   It also tells the approver when a request is out of date (the wallet has
   spent since it was built). Older links without a message are labelled
   unverified.
@@ -283,7 +289,10 @@ same wallet UTxO, so at most one can land).
 | Many small payments | Daily ADA budget, approvals included | `lovelace_spending_period_limit` |
 | Agent routes funds to itself as change | Guard: a signer gets back at most what it put in | invariant 3 |
 | Forged or missing kill switch | Control Settings must be a reference input holding the NFT | invariant 4 |
-| Approval link tampering | Page verifies amount, payee and the signed memo; out-of-date requests flagged | `ApproveView`, `signedMessageOf` |
+| A request whose transaction pays more, or someone else, than it says | The approver's page and CLI believe only the signed bytes: everything leaving the wallet is measured as the guard measures it, and must be at most what the request names, to the named payee; checked again when signing | `approval.ts` |
+| Approval link tampering, oversized or malformed links | Signed memo and reference compared; size and shape bounded; out-of-date requests flagged | `approval.ts`, `pending.ts` |
+| A policy that defeats the account (agent as approver or admin) | Refused before the account is created; weak set-ups shown as warnings | `policyProblems` |
+| Injected scripts in the dashboard | Content security policy on the dashboard and the site | `vite.config.ts`, `site/index.html` |
 | Malformed tool calls | zod validation before any chain call | `tools.ts` |
 | Misconfigured policy | Guard refuses registration (zero or unreachable quorum, negative or duplicate allowance) | `publish` |
 | Weak tests | Mutation testing of the guard: 19/19 killed | `on-chain/scripts/mutate.py` |
@@ -334,6 +343,9 @@ Open, ranked by risk:
 | G11 | Cost and time limits on the loop | 16 steps and 8000 output tokens per turn bound it loosely | Token and wall-clock budgets per job |
 | G12 | Duplicate check is in the harness, not the ledger | With the harness bypassed, a duplicate invoice is paid twice, within the bound | An on-chain reference set would need state per reference; the daily budget is the backstop |
 | G13 | Memory window | References older than the last 100 wallet transactions are not seen | Paginate further, or index the wallet's history |
+| G15 | Deposits are open | Anyone can deposit: each deposit invalidates pending approvals and competes with payments; junk tokens bloat the wallet UTxO; plain transfers to the address are lost | A depositor script requiring a member's signature (the library's `depositors` map); until then the dashboard warns and the admin's `Close` recovers funds |
+| G16 | No daily cap for native tokens | With a token allowance, repeated payments within it are not capped per day | A period limit per asset as a spender script; until then token allowances raise a warning and the dashboard creates ADA allowances only |
+| G17 | Single keys hold much power | One approver (quorum 1) or the admin alone can move or re-rule the account | Defaults and docs towards 2+ approvers, hardware wallets, multisig admin; the agent as approver or admin is already refused |
 | G14 | Real-model eval results | The suite is run from the dashboard or CLI with a user's key; results are not yet published per model | Publish a results table per model release |
 
 ## 8. Decisions
@@ -354,3 +366,4 @@ Open, ranked by risk:
 | [0012](adr/0012-ledger-memory.md) | The ledger is the agent's write-once memory of what it paid |
 | [0013](adr/0013-tool-registry.md) | One tool registry with runtime validation; approvals delivered by a notifier |
 | [0014](adr/0014-untrusted-data-and-evals.md) | Outside data in an untrusted envelope; injection evals score model and money apart |
+| [0015](adr/0015-approver-verifies-the-bytes.md) | The approver's side believes only the signed bytes and measures everything leaving the wallet |

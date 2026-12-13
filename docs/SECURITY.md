@@ -52,6 +52,10 @@ listed twice in the policy. Two tests now do, and all 19 are killed. The per-mut
 | A paid x402 response without a payment | The seller answers only after the facilitator settled the exact signed bytes (official resource server) | `x402.integration.test.ts` step 2 |
 | The same invoice sent again, or the agent re-run | The reference is in the signed transaction; `pay()` reads the wallet's history and answers `already_paid`, signing nothing | `tope.integration.test.ts` (repeat with the same reference submits nothing) |
 | A deposit with a forged "Tope payment" message, to mark an invoice paid | Only a spend out of the wallet's NFT UTxO counts as paid | `tope.integration.test.ts` (spoof check) |
+| A request that describes one payment while its transaction makes another (an extra output to an attacker, a larger amount, another payee, a token the request does not name) | The approver's page and `tope approve` believe only the signed bytes: they decode them again, read every input from the chain, measure what leaves the wallet as the guard does, and refuse unless it is at most what the request names, the named payee gains it, and no other address gains anything. The request's own lists of inputs and outputs are ignored. Checked again at the moment of signing. | `approval.test.ts` (13 cases); `tope.integration.test.ts` (genuine request passes; understated amount and wrong payee refused; out of date once landed) |
+| An approval link built to exhaust the approver's browser, or with malformed fields | Size bounded before and while inflating (200 KB encoded, 1 MB decoded); every field's shape checked | `approval.test.ts` |
+| A policy that defeats the account: the agent as approver, as admin, or on its own payee list; an unreachable quorum | `policyProblems` refuses it in `createAccount`, before anything is submitted; the dashboard shows why | `policy.test.ts` |
+| A script injected into the dashboard, to read keys kept in the browser | Content security policy on the built dashboard and the site: only the page's own scripts run; no inline script, no `eval` | `frontend/vite.config.ts`, `site/index.html` |
 | The approval link's memo edited on the way to the approver | The memo is read from the transaction, checked against the body's metadata hash; the page blocks a link whose copy differs | `tope.integration.test.ts` (tamper check); `ApproveView` |
 | An approval built on a wallet UTxO that was spent since | `pay()` waits for each payment's block before the next build; the approval page says when a request is out of date | `agent.integration.test.ts` (refusals are the validator's, not a stale input's) |
 | A malformed tool call (wrong network, bad checksum, negative or over-precise amount) | zod validation and an address check before any chain call | `tools.test.ts` |
@@ -82,8 +86,36 @@ the scripted naive model on all 15. Run a real model with `just -f off-chain/Jus
 ## Known limits
 
 - ContractsLibrary is pre-release and not audited (v0.2.0); Tope inherits that. Tope has no external audit.
-- The approvers decide on the agent's word (its memo). The dashboard checks the transaction pays what the link says,
-  not whether it is wise.
+- The approvers decide on the agent's word (its memo). The dashboard checks that nothing leaves the wallet beyond
+  what the request names, not whether the payment is wise.
+- **Never send funds to the wallet's address with a plain transfer.** Only a deposit through the wallet's `Deposit`
+  path (the dashboard's "Add funds", `tope deposit`) joins the wallet. ContractsLibrary's wallet spends only the
+  UTxO holding its NFT, so a plain transfer creates an output no path can spend: the funds are lost. The dashboard
+  says so next to the address.
+- **Deposits are open.** Anyone can deposit. Each deposit spends the wallet's single UTxO, so it invalidates
+  approvals waiting for a signature (the approver's page reports them as out of date) and competes with the agent's
+  payments; many deposits push older payments out of the duplicate check's 100-transaction window; many junk tokens
+  make the wallet UTxO heavier until spends no longer fit. The attacker pays a fee per deposit and takes nothing;
+  the admin's `Close` recovers every asset. The fix is a depositor script (the library's `depositors` map) that
+  requires a member's signature; it is the first on-chain item after the hackathon.
+- **Native tokens have no daily cap.** The library's period limit covers ADA. With a token allowance, a compromised
+  agent could repeat payments within it, to listed payees, block after block. The dashboard creates ADA allowances
+  only; `policyProblems` warns on a token allowance.
+- **Roles concentrate power.** The admin can replace the policy or close the account and take everything. With a
+  quorum of 1, one approver lifts every limit but the daily budget. Use separate keys per role, two or more
+  approvers on separate devices, hardware wallets, and a multisig admin for real funds. The reference account on
+  preprod uses one key as admin, approver and payee: that is a demo set-up, not a recommendation.
+- **The kill switch takes two transactions** (propose, then apply), about one block each. Until the second lands
+  the agent can still pay within its limits.
+- **Keys in the browser are for test networks.** The dashboard keeps a provider key, and on test networks an agent
+  key, a test approver wallet and the visitor's Anthropic key, in `localStorage` of one origin. The content security
+  policy blocks injected scripts, but a malicious browser extension can read them. Test wallets are disabled on
+  mainnet builds; production approvers sign with CIP-30 or hardware wallets on their own devices.
+- The chain provider is trusted for reads the harness relies on (the duplicate check, the out-of-date notice). The
+  ledger's rules do not depend on it.
+- Dependencies: `npm audit` reports 2 high and 5 moderate advisories, all transitive through Mesh's provider
+  package (`undici`, `@fastify/busboy`: denial of service when parsing multipart forms). Tope does not parse
+  multipart input; they are bumped with Mesh.
 - The reward-account check is optional. Demeter's Blockfrost API does not report script stake credentials, so the
   dashboard's in-page seller leaves it out and relies on the ledger at broadcast; the seller answers only after
   settlement, so nothing is served for a payment that does not land.
@@ -92,5 +124,3 @@ the scripted naive model on all 15. Run a real model with `just -f off-chain/Jus
   facilitator scheme itself is the official one, unmodified.
 - The duplicate-invoice check is in the harness, not the ledger: a compromised runtime could pay a reference twice,
   within the policy bound. It sees the last 100 wallet transactions.
-- Anyone can deposit into the wallet, native tokens included. A dust attack can make the wallet UTxO heavier (the
-  ledger caps an output's value size); the admin's `Close` takes everything back.

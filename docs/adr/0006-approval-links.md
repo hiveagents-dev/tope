@@ -26,6 +26,8 @@ approval link to the human approvers" instead of the link (`forModel`).
 
 - No server, no database, nothing to leak but a half-signed transaction.
 - Links are long (kilobytes), fine for a browser, awkward for SMS.
+- Since ADR 0015 the page believes only the signed bytes and measures
+  everything that leaves the wallet, not just the output to the named payee.
 - Since ADR 0012 the memo and the reference are inside the signed
   transaction; the page reads them from there and blocks a link whose copy was
   edited.

@@ -10,8 +10,11 @@ import {
   pay,
   type PendingPayment,
   publishReferenceScripts,
+  type ApprovalCheck,
+  policyProblems,
   type SignedMessage,
   signedMessageOf,
+  verifyPending,
   stringifyDeployment,
   TopeAccount,
   type TopeDeployment,
@@ -456,6 +459,11 @@ function AccountView(props: {
           <a className="mono muted" href={explorerAddress(account.derived.walletAddress)} target="_blank" rel="noreferrer">
             {short(account.derived.walletAddress, 14)}
           </a>
+          <p className="banner warn small" style={{ marginTop: 10, maxWidth: 560 }}>
+            <strong>Never send funds to this address from a wallet or an exchange.</strong> Only a deposit made with
+            “Add funds” below joins the wallet. A plain transfer to the address creates an output no one can ever
+            spend: the funds are lost.
+          </p>
         </div>
         <div className={`status ${snap?.frozen ? "frozen" : "live"}`}>
           <span className="dot" />
@@ -843,6 +851,8 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
   // What the transaction itself says the payment is for (G2): the memo and
   // reference under the agent's signature, not the link's copies.
   const [signed, setSigned] = useState<SignedMessage | null>(null);
+  // Everything the transaction takes out of the wallet, and to whom (H1).
+  const [check, setCheck] = useState<ApprovalCheck | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [paid, setPaid] = useState<string | null>(null);
@@ -863,55 +873,25 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
       setProblem("This payment belongs to a different Tope account than the one open in this browser. Open that account first.");
       return;
     }
+    // Nothing in the link is believed but the signed transaction bytes: the
+    // check decodes them again, measures everything that leaves the wallet,
+    // and reads the note the agent signed (approval.ts).
     account.restore(pending.tx).then(
-      (b) => {
-        // Check the transaction itself, not the link's description of it.
-        const out = b.outputs.find((o) => o.address === pending.to);
-        const ok =
-          out !== undefined &&
-          pending.assets.every((a) => (out.value[a.unit] ?? 0n) >= BigInt(a.quantity));
-        // The memo too: whoever relayed the link could have rewritten its copy.
-        let message: SignedMessage;
+      async (b) => {
+        let message: SignedMessage | null = null;
         try {
           message = signedMessageOf(b.tx);
-        } catch (e) {
-          setProblem(`The transaction's note could not be read: ${e instanceof Error ? e.message : e}. Do not approve it.`);
-          return;
-        }
-        const linkDiffers =
-          message.kind === "signed" &&
-          (message.message.memo !== pending.memo || (message.message.reference ?? "") !== (pending.reference ?? ""));
-        if (!ok) setProblem("The transaction does not pay what the link says. Do not approve it.");
-        else if (message.kind === "tampered") {
-          setProblem(
-            "The note inside this transaction is not the one the agent signed: it was changed on the way to you. Do not approve it; ask the agent for a new link.",
-          );
-        } else if (linkDiffers) {
-          setProblem(
-            "The link describes this payment differently from what the agent signed (see the warning above). Someone edited the link. Do not approve it; ask the agent for a new link.",
-          );
+        } catch {
+          message = null;
         }
         setSigned(message);
+        const result = await verifyPending(account, pending, b.tx);
+        setCheck(result);
+        if (!result.ok) setProblem(result.problem);
         setBuilt(b);
-        // A pending payment spends the wallet's one UTxO as it was when the
-        // agent built it. Any payment since then spent that UTxO, so this one
-        // can no longer land: say so before anyone signs.
-        account.walletUtxo().then(
-          (current) => {
-            const spendsCurrent = b.inputs.some(
-              (i) => i.txHash === current.input.txHash && i.outputIndex === current.input.outputIndex,
-            );
-            if (!spendsCurrent) {
-              setProblem(
-                "This request is out of date: the wallet has made another payment since the agent built it, so it can no longer go through. Nothing was paid. Ask the agent to send a new request.",
-              );
-            }
-          },
-          () => undefined,
-        );
       },
-      (e) => setProblem(`The transaction could not be read: ${e instanceof Error ? e.message : e}`),
-    );
+      (e) => setProblem(`The transaction could not be read: ${e instanceof Error ? e.message : e}. Do not approve it.`),
+    ).catch((e) => setProblem(`The transaction could not be checked against the chain: ${e instanceof Error ? e.message : e}`));
   }, [pending, account]);
 
   if (problem && !pending) return <p className="banner bad">{problem}</p>;
@@ -974,15 +954,33 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
                   </tr>
                 </>
               )}
+              {check?.ok && (
+                <tr>
+                  <td>Leaves the wallet</td>
+                  <td>
+                    <strong>{describeAssets(check.leaves) || "nothing"}</strong>, all of it to the payee above
+                    {check.recipients.filter((r) => r.role === "other").length > 0 && (
+                      <div className="muted small">
+                        Other outputs (
+                        {check.recipients
+                          .filter((r) => r.role === "other")
+                          .map((r) => short(r.address, 8))
+                          .join(", ")}
+                        ) are change: each gets back no more than its own key put in for the fee.
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              )}
               <tr>
                 <td>Checked</td>
                 <td>
                   {built && problem
                     ? <span className="bad">{problem}</span>
-                    : built
+                    : built && check?.ok
                       ? signed?.kind === "signed"
-                        ? "The signed transaction pays exactly this, from this account, and carries the note shown."
-                        : "The signed transaction pays exactly this, from this account. It carries no note of its own."
+                        ? "Read from the signed transaction: nothing else leaves the wallet, the payee is the one named, and the note is the one shown."
+                        : "Read from the signed transaction: nothing else leaves the wallet and the payee is the one named. It carries no note of its own."
                     : !live
                       ? "Not yet: connect to the chain below to check the transaction itself."
                       : !account
@@ -1015,10 +1013,18 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
             <div className="actions">
               {live && wallet && mine && (
                 <button
-                  disabled={busy || expired || !built || !!problem}
+                  disabled={busy || expired || !built || !!problem || !check?.ok}
                   onClick={async () => {
                     setBusy(true);
                     try {
+                      // Check again at the moment of signing: the wallet may
+                      // have changed since the page loaded.
+                      const again = await verifyPending(account!, pending, built!.tx);
+                      setCheck(again);
+                      if (!again.ok) {
+                        setProblem(again.problem);
+                        return;
+                      }
                       // The agent's wallet paid the fee: no change of the approver's to wait for.
                       setPaid(await signSubmitWait(built!, wallet, false));
                     } catch (e) {
@@ -1060,6 +1066,7 @@ function CreateView(props: {
   const [agent, setAgent] = useState("");
   const [approvers, setApprovers] = useState("");
   const [payees, setPayees] = useState("");
+  const [quorum, setQuorum] = useState("1");
   const [allowance, setAllowance] = useState("10");
   const [budget, setBudget] = useState("100");
   const [feeCap, setFeeCap] = useState("3");
@@ -1083,19 +1090,32 @@ function CreateView(props: {
     };
   }, [wallet, props.provider]);
 
+  // The policy as typed so far, or why it cannot be read yet.
+  const draft = (): TopePolicy => {
+    const toHash = (k: string) => (k.startsWith("addr") ? keyHashOf(k.trim()) : k.trim());
+    return {
+      agentKeyHash: toHash(agent),
+      approvers: approvers.split(/[\s,]+/).filter(Boolean).map(toHash),
+      quorum: Number(quorum),
+      allowances: [{ unit: "lovelace", max: BigInt(Math.round(Number(allowance) * ADA)) }],
+      payees: payees.split(/[\s,]+/).filter(Boolean).map((a) => payeeOf(a.trim())),
+      dailyLovelaceBudget: budget ? BigInt(Math.round(Number(budget) * ADA)) : undefined,
+      feeCapLovelace: BigInt(Math.round(Number(feeCap) * ADA)),
+    };
+  };
+  let review: { errors: string[]; warnings: string[] } = { errors: [], warnings: [] };
+  if (agent && wallet) {
+    try {
+      review = policyProblems(draft(), wallet.keyHash);
+    } catch (e) {
+      review = { errors: [`A field cannot be read: ${e instanceof Error ? e.message : String(e)}`], warnings: [] };
+    }
+  }
+
   const submit = async () => {
     setError(null);
     try {
-      const toHash = (k: string) => (k.startsWith("addr") ? keyHashOf(k.trim()) : k.trim());
-      const policy: TopePolicy = {
-        agentKeyHash: toHash(agent),
-        approvers: approvers.split(/[\s,]+/).filter(Boolean).map(toHash),
-        quorum: 1,
-        allowances: [{ unit: "lovelace", max: BigInt(Math.round(Number(allowance) * ADA)) }],
-        payees: payees.split(/[\s,]+/).filter(Boolean).map((a) => payeeOf(a.trim())),
-        dailyLovelaceBudget: budget ? BigInt(Math.round(Number(budget) * ADA)) : undefined,
-        feeCapLovelace: BigInt(Math.round(Number(feeCap) * ADA)),
-      };
+      const policy = draft();
       let n = 0;
       const sign = (what: string) => {
         n += 1;
@@ -1187,6 +1207,9 @@ function CreateView(props: {
       <label>Approvers (addresses, comma separated)
         <input value={approvers} onChange={(e) => setApprovers(e.target.value)} />
       </label>
+      <label>How many approvers must sign a payment past the limits
+        <input value={quorum} onChange={(e) => setQuorum(e.target.value)} inputMode="numeric" style={{ maxWidth: 120 }} />
+      </label>
       <label>Payees the agent may pay alone (addresses, comma separated; empty for anyone)
         <input value={payees} onChange={(e) => setPayees(e.target.value)} placeholder="addr_test1… (a merchant, an API provider)" />
       </label>
@@ -1201,7 +1224,19 @@ function CreateView(props: {
           <input value={feeCap} onChange={(e) => setFeeCap(e.target.value)} inputMode="decimal" />
         </label>
       </div>
-      <button disabled={!wallet || !agent || !!step || !props.network || tooPoor} onClick={submit}>
+      {review.errors.length > 0 && (
+        <div className="banner bad small">
+          <strong>This policy cannot be used.</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{review.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+        </div>
+      )}
+      {review.warnings.length > 0 && (
+        <div className="banner warn small">
+          <strong>Before you create it:</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{review.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+        </div>
+      )}
+      <button disabled={!wallet || !agent || !!step || !props.network || tooPoor || review.errors.length > 0} onClick={submit}>
         {step ?? "Create account"}
       </button>
       {!wallet && <p className="muted small">Connect the admin's wallet first.</p>}

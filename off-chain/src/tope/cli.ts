@@ -11,7 +11,8 @@ import {
 } from "./account.js";
 import { describeAssets, pay, toAssetList } from "./agent.js";
 import { payeeOf } from "./guard.js";
-import { signedMessageOf, validateReference } from "./memo.js";
+import { validateReference } from "./memo.js";
+import { verifyPending } from "./approval.js";
 import { decodePending } from "./pending.js";
 import {
   agentWallet,
@@ -200,23 +201,14 @@ async function main(): Promise<void> {
       }
       console.log(`Approving ${describeAssets(pending.assets)} to ${pending.to}`);
       const built = await a.restore(pending.tx);
-      // Show the memo the agent signed, from the transaction, not the link's
-      // copy, which whoever relayed the link could have edited.
-      const signed = signedMessageOf(built.tx);
-      if (signed.kind === "tampered") {
-        throw new Error(
-          "This transaction's memo is not the one the agent signed: the link was edited. Do not approve it; ask the agent for a new link.",
-        );
-      }
-      if (signed.kind === "signed") {
-        if (signed.message.memo !== pending.memo || signed.message.reference !== pending.reference) {
-          throw new Error(
-            "The link's memo or reference differs from the one in the signed transaction: the link was edited. " +
-              "Do not approve it; ask the agent for a new link.",
-          );
-        }
-        const ref = signed.message.reference ? `reference ${signed.message.reference}; ` : "";
-        console.log(`  ${ref}memo (signed by the agent): ${signed.message.memo || "(none)"}; why: ${pending.reason}`);
+      // Believe only the signed bytes: measure everything that leaves the
+      // wallet and read the memo the agent signed (approval.ts).
+      const check = await verifyPending(a, pending, built.tx);
+      if (!check.ok) throw new Error(check.problem);
+      console.log(`  leaves the wallet: ${describeAssets(check.leaves) || "nothing"}, all of it to ${pending.to}`);
+      if (check.message.kind === "signed") {
+        const ref = check.message.message.reference ? `reference ${check.message.message.reference}; ` : "";
+        console.log(`  ${ref}memo (signed by the agent): ${check.message.message.memo || "(none)"}; why: ${pending.reason}`);
       } else {
         console.log(`  memo (from the link, not in the transaction, unverified): ${pending.memo || "(none)"}; why: ${pending.reason}`);
       }

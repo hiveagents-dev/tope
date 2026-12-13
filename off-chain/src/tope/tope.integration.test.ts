@@ -17,6 +17,7 @@ import { pay } from "./agent.js";
 import { payeeOf } from "./guard.js";
 import { paymentMessageFromMetadata, paymentMessageLines, signedMessageOf } from "./memo.js";
 import { decodePending } from "./pending.js";
+import { verifyPending } from "./approval.js";
 
 // End-to-end test of a Tope account on a local devnet (Yaci DevKit), the
 // story the product is built around:
@@ -210,9 +211,25 @@ async function newWallet(provider: YaciProvider, fund: string[]) {
     const edited = restored.tx.replace(hex("Annual license"), hex("Office chairs!"));
     expect(edited).not.toBe(restored.tx);
     expect(signedMessageOf(edited)).toEqual({ kind: "tampered" });
+    //    What the approver's page checks before Alice signs (approval.ts):
+    //    everything that leaves the wallet, read from the signed bytes.
+    const check = await verifyPending(account, link, restored.tx);
+    if (!check.ok) throw new Error(`a genuine request was refused: ${check.problem}`);
+    expect(check.leaves).toEqual([{ unit: "lovelace", quantity: (50n * ADA).toString() }]);
+    expect(check.recipients.find((r) => r.role === "payee")?.address).toBe(vendor.address);
+    //    A request that understates the payment (the agent's side says 5 ADA,
+    //    the transaction takes 50) is refused, whatever its own lists claim.
+    const understated = await verifyPending(account, { ...link, assets: lovelace(5n) }, restored.tx);
+    expect(understated).toMatchObject({ ok: false, stale: false });
+    expect(understated.ok ? "" : understated.problem).toMatch(/pays more than it says/);
+    //    So is one that names another payee than the one the transaction pays.
+    const otherPayee = await verifyPending(account, { ...link, to: agent.address }, restored.tx);
+    expect(otherPayee.ok ? "" : otherPayee.problem).toMatch(/does not pay the named payee/);
     await restored.sign({ signers: alice.wallet });
     await restored.submit();
     await waitForTx(provider, restored.txHash);
+    //    Once it landed, the same request is out of date: the wallet moved on.
+    expect(await verifyPending(account, link, restored.tx)).toMatchObject({ ok: false, stale: true });
     expect(await account.budgetLeft()).toBe(36n * ADA);
     const approved = paymentMessageFromMetadata(await provider.get(`txs/${restored.txHash}/metadata`));
     expect(approved).toEqual({ reference: "INV-202", memo: memo202 });
