@@ -209,6 +209,7 @@
       <a href="#x402">x402</a>
       <a href="#build">For agent builders</a>
       <a href="#approve">For approvers</a>
+      <a href="#governance">Governance</a>
       <a href="https://github.com/hiveagents-dev/tope">Code</a>
     </nav>
     <a class="btn primary" href="app/">Open the dashboard</a>
@@ -434,6 +435,19 @@
             <a class="mono" href="https://preprod.cardanoscan.io/transaction/37104702b76833539a29a6e07315e2cddd35cc37f011027649e44a4e77118592">37104702…</a></p>
         </div>
       </div>
+    </section>
+
+    <section class="block" id="governance">
+      <h2 class="big">Governance for an agent that pays</h2>
+      <ul class="limits">
+        <li>Limits the agent cannot argue with: a per-payment allowance, a payee list, a daily budget and a fee cap, checked by the ledger on every spend.</li>
+        <li>A person in the loop: anything above the allowance or off the payee list needs an approver's signature, and the approval page shows everything that leaves the wallet.</li>
+        <li>Separated roles: the agent can never be an approver, the admin or a depositor.</li>
+        <li>A kill switch: the admin freezes the agent, and approvers can still pay.</li>
+        <li>An audit trail nobody can edit: every payment is a Cardano transaction that carries its reference and memo.</li>
+        <li>Tested against manipulation: 15 prompt-injection attacks, scored on what the model did and on how much money could have left.</li>
+        <li>These are controls, not a certification. Tope follows no formal framework such as ISO/IEC 42001 or the NIST AI RMF yet.</li>
+      </ul>
     </section>
 
     <section class="block" id="limits">
