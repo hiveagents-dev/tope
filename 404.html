@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Only this page's own two scripts may run (their hashes are below; update them when a script changes:
+     python3 scripts/site-csp.py). The dashboard on the same origin keeps keys in the browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-X0itCQMn3+DPbLFZTkLBv1DYGElQvkQQ+VaIBIcwFrI=' 'sha256-Rz8nM4A3HMY5mMkU2HyVxhY2qotDByOW/Y+KZMMgBSY='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tope: a wallet for AI agents, with spending limits Cardano enforces</title>
 <meta name="description" content="Tope gives an AI agent its own Cardano wallet. The agent pays expected bills alone, within an allowance, a payee list and a daily budget the ledger enforces. Anything else waits for a person. x402 purchases included. Live on preprod.">
@@ -314,8 +318,8 @@
           <p class="muted">Each layer holds when the one before it fails. The agent's key alone can pay only within the
             limits; past them, the transaction needs a person's signature too.</p>
           <div class="facts">
-            <div><b>41</b> tests on the guard, 5 of them property tests</div>
-            <div><b>19 of 19</b> mutants of the guard killed by them</div>
+            <div><b>48</b> on-chain tests, 5 of them property tests</div>
+            <div><b>23 of 23</b> mutants of the two guards killed by them</div>
             <div><b>1,114 bytes</b> per agent payment, scripts read by reference</div>
             <div><b>0.59 ADA</b> fee for that payment on preprod</div>
           </div>
@@ -335,6 +339,7 @@
             <div class="boxes">
               <div class="box"><b>Smart wallet</b>Holds the funds. Spends through withdraw-0 scripts.<span class="src">ContractsLibrary</span></div>
               <div class="box new"><b>tope_guard</b>Allowance per asset, payee list, approver quorum, kill switch.<span class="src">New in Tope</span></div>
+              <div class="box new"><b>tope_deposit</b>Only the admin and approvers can add funds, so no outsider can move the wallet.<span class="src">New in Tope</span></div>
               <div class="box"><b>Daily budget, fee cap</b>At most 100 ADA a day and 3 ADA in fees per payment, here.<span class="src">ContractsLibrary</span></div>
               <div class="box"><b>Settings</b>The wallet's signer floor and the kill switch, changed by the admin.<span class="src">ContractsLibrary</span></div>
             </div>
@@ -404,8 +409,10 @@
           <h2 class="big">For approvers: one link, checked before you sign</h2>
           <p>When a payment is past the agent's limits, the agent signs its half and a notifier sends you a link (a
             webhook, Slack, or the dashboard), never through the model. The page shows the amount, who gets it and why it
-            needs you. It reads the transaction itself, including the reference and memo the agent signed into it, and
-            blocks the approval when the link was edited or the request is out of date.</p>
+            needs you. It believes nothing but the signed transaction: it measures everything that would leave the wallet,
+            shows the total, reads the reference and memo the agent signed into it, and blocks the approval when the
+            transaction pays more or someone else than the request says, the link was edited, or the request is out of
+            date.</p>
           <p class="muted">Nothing moves without the signature. Some things no signature can lift: the daily budget,
             and anything while the kill switch is on. The admin flips the kill switch from the dashboard.</p>
         </div>
@@ -417,7 +424,8 @@
               <dt>Pays to</dt><dd class="mono">addr_test1vz…2s4fpcw3egh8</dd>
               <dt>Reference</dt><dd class="mono">INV-203</dd>
               <dt>The agent's note</dt><dd>“INV-203 Lumen Data: Custom dataset, milestone 2 of 3” <span class="muted">(signed by the agent, inside the transaction)</span></dd>
-              <dt>Checked</dt><dd>The signed transaction pays exactly this, from this account, and carries the note shown.</dd>
+              <dt>Leaves the wallet</dt><dd><strong>25 ADA</strong>, all of it to the payee above</dd>
+              <dt>Checked</dt><dd>Read from the signed transaction: nothing else leaves the wallet, the payee is the one named, and the note is the one shown.</dd>
             </dl>
             <div class="fake" aria-hidden="true"><span>Approve and pay 25 ADA</span><span>Ignore it</span></div>
           </div>
@@ -432,6 +440,7 @@
       <h2 class="big">What it does not do yet</h2>
       <ul class="limits">
         <li>It runs on preprod. ContractsLibrary is pre-release and Tope has had no external audit.</li>
+        <li>Fund the wallet only with “Add funds”: a plain transfer to its address cannot be spent, ever. New accounts accept deposits only from their admin and approvers; the reference account predates that rule.</li>
         <li>The daily budget caps ADA. Stablecoins have a per-payment allowance but no daily cap yet.</li>
         <li>x402 payments use the direct transfer method. Masumi escrow needs a key-hash buyer address, which a smart wallet does not have.</li>
         <li>Approvers decide on the agent's word. The page checks the transaction pays what the link says, not whether it is wise.</li>
