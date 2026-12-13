@@ -1,6 +1,6 @@
 # 0008. A stateless agent; durable state on chain
 
-Status: Accepted, with a known gap (no cross-run idempotency)
+Status: Accepted; its gap (no memory of what was paid) is closed by [0012](0012-ledger-memory.md)
 
 ## Context
 
@@ -21,8 +21,7 @@ limits.
   run. On 12 December the demo ran six times on preprod and INV-201 was paid
   each time. For the demo that is the intent; for a finance agent it is a
   double payment, bounded by the daily budget but not prevented.
-- Proposed next step: commit an invoice reference with each payment
-  (CIP-20 metadata, label 674) and let the harness refuse a reference the
-  wallet has already paid, reading the wallet's own history. The chain becomes
-  a write-once memory the agent can read but not rewrite. ContractsLibrary's
-  builder has no metadata part yet, so this needs a builder extension.
+- Closed by ADR 0012: each payment commits its invoice reference in a CIP-20
+  message, and the harness refuses a reference the wallet already paid,
+  reading the wallet's own history. Mesh's transaction builder provides the
+  message part directly; no builder extension was needed.

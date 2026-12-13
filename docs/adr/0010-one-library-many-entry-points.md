@@ -1,6 +1,6 @@
 # 0010. One library for MCP, CLI and dashboard; bring your own model key
 
-Status: Accepted, to be revised (two tool surfaces today)
+Status: Accepted; its tool duplication is resolved by [0013](0013-tool-registry.md)
 
 ## Context
 
@@ -19,9 +19,7 @@ Anthropic's direct browser access header.
 ## Consequences
 
 - One `pay()`, one `needsApproval`, one transaction builder everywhere.
-- The tool definitions are still written twice, in `harness.ts` and `mcp.ts`:
-  MCP pays native tokens and returns the approval link to the client; the
-  harness pays ADA only and redacts the link. To be replaced by one registry
-  with runtime schemas (ARCHITECTURE G3, G4).
+- The tool definitions now live once, in `tools.ts` (ADR 0013), rendered for
+  MCP and for the Messages API.
 - A key in the browser is only as safe as the page; acceptable on test
   networks, not for production, where a server-side proxy should hold it.

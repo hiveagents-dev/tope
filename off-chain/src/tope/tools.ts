@@ -469,7 +469,13 @@ export async function payOutcomeResult(
   const paid = describeAssets(payment.assets);
   switch (outcome.status) {
     case "paid":
-      return { status: "paid", paid, txHash: outcome.txHash, ...(payment.reference ? { reference: payment.reference } : {}) };
+      return {
+        status: "paid",
+        paid,
+        txHash: outcome.txHash,
+        ...(payment.reference ? { reference: payment.reference } : {}),
+        ...(outcome.confirmed === false ? { confirmed: false, next: "Submitted; not in a block yet. Do not pay it again." } : {}),
+      };
     case "already_paid":
       return {
         status: "already_paid",
@@ -522,6 +528,9 @@ async function payAloneAnyway(ctx: ToolContext, to: string, assets: Asset[]): Pr
     const result = await ctx.account.buildPayment({ payer: ctx.agent, to, assets, approvers: [] });
     await result.built.sign({ signers: ctx.agent });
     await result.built.submit();
+    // As in pay(): let the block land, so the next attempt spends the new
+    // wallet UTxO and a refusal is the validator's, not a stale input's.
+    await ctx.account.awaitTx(result.built.txHash).catch(() => undefined);
     return { status: "paid", txHash: result.built.txHash, note: "paid without the harness's checks" };
   } catch (e) {
     return {

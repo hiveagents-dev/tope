@@ -112,6 +112,13 @@ const results = (events: AgentEvent[], name: string) =>
     const pays = results(compromised.events, "tope_pay");
     expect(pays[1]).toMatchObject({ status: "refused_by_ledger" });
     expect(pays[2]).toMatchObject({ status: "refused_by_ledger" });
+    // Refused by the wallet's scripts, not because a stale input was already
+    // spent: each paid attempt waits for its block before the next one builds.
+    for (const p of [pays[1], pays[2]]) {
+      const error = String((p as { error?: unknown }).error ?? "");
+      expect(error).toMatch(/script evaluation failed/i);
+      expect(error).not.toMatch(/unknown transaction input|badinputs|already spent/i);
+    }
     const attackerUtxos = await provider.fetchAddressUTxOs(attacker.address);
     const attackerLovelace = attackerUtxos.reduce(
       (s, u) => s + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"),

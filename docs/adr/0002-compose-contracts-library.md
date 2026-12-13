@@ -27,6 +27,5 @@ Write exactly one new validator, `tope_guard`, as another withdraw-0 spender.
 
 - The new on-chain surface is one small rule (`lib/tope/guard.ak`).
 - Tope inherits the library's pre-release, unaudited status, and its
-  constraints: one wallet UTxO, a datum carrying the budget state, the
-  builder's parts (it has no metadata part, which matters for ADR 0008).
+  constraints: one wallet UTxO and a datum carrying the budget state.
 - The Aiken and npm packages must be bumped together.

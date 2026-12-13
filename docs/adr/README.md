@@ -15,10 +15,13 @@ puts them together.
 | [0005](0005-three-layers-harness.md) | Model, harness, ledger: the harness is the only door, and not required for safety | Accepted |
 | [0006](0006-approval-links.md) | Approvals travel as self-contained links; the model never sees them | Accepted |
 | [0007](0007-context-engineering.md) | Compact tool results, behaviour in tool descriptions, redaction | Accepted |
-| [0008](0008-stateless-agent.md) | A stateless agent; durable state on chain | Accepted, with a known gap |
+| [0008](0008-stateless-agent.md) | A stateless agent; durable state on chain | Accepted; gap closed by 0012 |
 | [0009](0009-x402-facilitator-hook.md) | x402 with the official packages and a facilitator hook, not a fork | Accepted |
-| [0010](0010-one-library-many-entry-points.md) | One library for MCP, CLI and dashboard; bring your own model key | Accepted, to be revised |
+| [0010](0010-one-library-many-entry-points.md) | One library for MCP, CLI and dashboard; bring your own model key | Accepted |
 | [0011](0011-static-dashboard.md) | A static dashboard with no backend; keys stay in the browser | Accepted |
+| [0012](0012-ledger-memory.md) | The ledger is the agent's write-once memory of what it paid | Accepted |
+| [0013](0013-tool-registry.md) | One tool registry with runtime validation; approvals delivered by a notifier | Accepted |
+| [0014](0014-untrusted-data-and-evals.md) | Outside data in an untrusted envelope; injection evals score model and money apart | Accepted |
 
 A new decision gets the next number. A decision that replaces another marks
 the old one "Superseded by NNNN" and links both ways.

@@ -20,13 +20,13 @@ main { flex: 1; padding: 26px 0 32px; }
 footer { color: var(--slate); font-size: 13px; border-top: 1px solid var(--rule); padding-top: 16px; }
 
 /* ---------- header */
-.top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font: 800 22px/1 var(--display); letter-spacing: -0.02em; text-decoration: none; }
 .mark { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); position: relative; display: inline-block; }
 .mark span:first-child { position: absolute; left: 6px; right: 6px; top: 7px; height: 4px; border-radius: 2px; background: var(--cap); }
 .mark span:last-child { position: absolute; left: 12px; width: 4px; top: 11px; bottom: 6px; border-radius: 2px; background: var(--paper); }
 .top nav { display: flex; gap: 2px; flex: 1; flex-wrap: wrap; }
-.top nav a { color: var(--slate); padding: 7px 12px; border-radius: 999px; text-decoration: none; font-weight: 500; }
+.top nav a { color: var(--slate); padding: 7px 10px; font-size: 15px; border-radius: 999px; text-decoration: none; font-weight: 500; }
 .top nav a:hover { color: var(--ink); background: var(--paper); }
 .top nav a.on { color: var(--ink); background: var(--white); box-shadow: inset 0 0 0 1px var(--rule); }
 .conn { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--slate); text-decoration: none; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--rule); background: var(--paper); }

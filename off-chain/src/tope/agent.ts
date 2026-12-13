@@ -10,7 +10,7 @@ import { approvalLink, type PendingPayment } from "./pending.js";
 // chain checks against the policy, and asks humans for the rest.
 
 export type PaymentOutcome =
-  | { status: "paid"; txHash: string }
+  | { status: "paid"; txHash: string; /** false when submitted but not yet seen in a block */ confirmed?: false }
   | {
       status: "needs_approval";
       reason: string;
@@ -85,7 +85,16 @@ export async function pay(input: {
 
   if (!result.needsApproval) {
     await result.built.submit();
-    return { status: "paid", txHash: result.built.txHash };
+    // Wait for the block before reporting "paid": the next payment (or a
+    // pending approval built right after) must spend the wallet UTxO this one
+    // created, not the one it spent, or the ledger refuses it. If the block is
+    // slow, the payment still stands; say it is not confirmed yet rather than
+    // fail, so nobody retries a payment that is about to land.
+    const confirmed = await account.awaitTx(result.built.txHash).then(
+      () => true,
+      () => false,
+    );
+    return { status: "paid", txHash: result.built.txHash, ...(confirmed ? {} : { confirmed: false }) };
   }
 
   const pending: PendingPayment = {

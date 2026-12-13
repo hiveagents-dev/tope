@@ -3,8 +3,8 @@
 Tope lets an AI agent pay from a Cardano wallet whose limits the ledger
 enforces. This document describes the system as built, the decisions behind
 it (recorded as ADRs in [`docs/adr/`](adr/)), and a review of it as an agent
-system: harness, context, memory, human in the loop and hardening, with the
-gaps that remain.
+system: harness, context, memory, human in the loop, hardening and
+evaluation, with what was closed and what remains open.
 
 Companion documents: [`spec/tope.md`](../spec/tope.md) states the protocol and
 its invariants; [`docs/SECURITY.md`](SECURITY.md) maps every invariant and
@@ -68,19 +68,26 @@ flowchart TB
   subgraph off-chain["off-chain library (TypeScript, MeshJS)"]
     acct[account.ts<br/>builds every transaction]
     mirror[guard.ts<br/>needsApproval: the guard's rule, mirrored]
-    pay[agent.ts<br/>pay: alone or approval link]
+    pay[agent.ts<br/>pay: alone, approval link, or already paid]
+    memo[memo.ts<br/>reference and memo, signed into the tx]
     pend[pending.ts<br/>approval link codec]
-    har[harness.ts<br/>tools, agent loop, model adapters]
+    tools[tools.ts<br/>the five tools, zod schemas, assessment]
+    har[harness.ts<br/>agent loop, model adapters]
+    notif[notifier.ts<br/>approval delivery]
+    untr[untrusted.ts<br/>outside data, fenced]
     x4[x402*.ts<br/>signer, buyer, facilitator hook]
+    ev[evals/<br/>injection variants, simulated wallet]
   end
   subgraph entry["entry points"]
     mcp[MCP server]
     cli[CLI]
     dash[Dashboard<br/>static, in the browser]
   end
-  entry --> har & pay & acct
-  har --> pay & x4 & mirror
-  pay --> acct & pend & mirror
+  entry --> har & tools & acct
+  har --> tools
+  tools --> pay & x4 & mirror & notif
+  pay --> acct & pend & memo
+  ev --> har & tools
   acct --> on-chain
 ```
 
@@ -89,11 +96,16 @@ flowchart TB
 | `on-chain/lib/tope/guard.ak` | The rule. `validators/tope_guard.ak` wires it as a withdraw-0 spender. |
 | `off-chain/src/tope/account.ts` | Opens accounts, builds payments, freezes, closes. Measures outflow and the daily budget before building, so a payment the chain would refuse fails before anything is signed. |
 | `off-chain/src/tope/guard.ts` | `needsApproval`, the same rule in TypeScript, so the agent knows before signing whether it needs a person. Changes with `guard.ak` in the same commit (AGENTS.md). |
-| `off-chain/src/tope/agent.ts` | `pay()`: within the limits sign and submit; past them sign the agent's half and return an approval link. |
-| `off-chain/src/tope/harness.ts` | The model's only way to the money: tool specs, `runHarnessTool`, the agent loop `runAgent`, `forModel` (what the model may read of a result), `anthropicModel`, `scriptedModel`. |
+| `off-chain/src/tope/agent.ts` | `pay()`: refuses a reference the wallet already paid; within the limits signs, submits and waits for the block; past them signs the agent's half and returns an approval link. |
+| `off-chain/src/tope/memo.ts` | The CIP-20 message (label 674) every payment with a reference or memo carries: `Tope payment`, `ref:<reference>`, the memo. Parses it back and checks it against the hash the transaction body commits to. |
+| `off-chain/src/tope/tools.ts` | The five tools, defined once with zod schemas: validation, the shared payment assessment (allowance, payees, freeze, daily budget, funds), results in words, `forModel` / `forMcp` (what each client may read). Rendered for the Messages API and for MCP. |
+| `off-chain/src/tope/harness.ts` | The agent loop `runAgent` and the model adapters `anthropicModel`, `scriptedModel`, over the registry. |
+| `off-chain/src/tope/notifier.ts` | Delivers approval requests to people: a webhook (Slack-compatible `text`) or the console. |
+| `off-chain/src/tope/untrusted.ts` | Wraps outside data in an envelope that names its source, fences the sender's text and flags what looks like an injection. |
+| `off-chain/src/tope/evals/` | 15 prompt-injection variants, a simulated wallet that runs the real tools, scoring of the model and of the money that could leave. |
 | `off-chain/src/tope/x402*.ts` | The x402 client signer bound to the policy, the buyer, the facilitator hook `acceptZeroWithdrawals`, a Mesh-backed facilitator signer, an in-page seller. |
 | `off-chain/src/tope/mcp.ts`, `cli.ts` | Entry points for agents and operators. |
-| `frontend/` | The people's side: overview, approvals, account creation, the live agent run and the recorded one. |
+| `frontend/` | The people's side: overview, approvals, account creation, the live agent run and the recorded one, the injection evals. |
 
 ## 4. The three layers
 
@@ -117,13 +129,15 @@ sequenceDiagram
   participant M as Model
   participant H as Harness
   participant C as Cardano
-  M->>H: tope_pay(to, ada, memo)
-  H->>H: needsApproval(): allowance, payee, frozen
-  H->>H: build: outflow, daily budget, validity inside the UTC day
+  M->>H: tope_pay(to, ada, memo, reference)
+  H->>H: validate input; assess: allowance, payee, frozen, budget, funds
+  H->>C: read the wallet's history: was this reference paid?
+  C-->>H: no
+  H->>H: build with the CIP-20 message (reference, memo), validity inside the UTC day
   H->>C: tx signed by the agent key
   C->>C: smart_wallet + tope_guard + fee_cap + daily budget
-  C-->>H: accepted
-  H-->>M: {status: paid, txHash}
+  C-->>H: in a block
+  H-->>M: {status: paid, txHash, reference}
 ```
 
 ### Past the limits: a person co-signs
@@ -134,19 +148,19 @@ sequenceDiagram
   participant H as Harness
   participant P as Approver (dashboard)
   participant C as Cardano
-  M->>H: tope_pay(to, 25, memo)
+  M->>H: tope_pay(to, 25, memo, reference)
   H->>H: over allowance: build with approvers as required signers, TTL 30 min
-  H->>H: sign the agent's half
-  H-->>P: approval link: half-signed tx, reason, memo, in the URL fragment
+  H->>H: sign the agent's half (the memo is inside what it signs)
+  H-->>P: notifier delivers the link: half-signed tx, reason, memo, in the URL fragment
   H-->>M: {status: needs_approval, approval: "delivered to the approvers"}
-  P->>P: decode link, restore tx, check it pays exactly what the link says
+  P->>P: decode link, restore tx, check amount, payee and the signed memo
   P->>C: add signature, submit
   C->>C: guard: quorum of distinct approvers present
 ```
 
 The link is the whole pending payment, compressed into the URL fragment, so
 it never reaches a server. It expires with the transaction's validity bound.
-In the dashboard the model never sees it (`forModel`).
+The model never reads it (`forModel`).
 
 ### x402 purchase
 
@@ -168,92 +182,159 @@ it regardless.
 
 ### 6.1 Harness
 
-- **One door.** The model reaches the key only through four tools in the
-  dashboard and five over MCP (`tope_payment_status` too). No tool exposes
-  the key, raw transaction building, or the policy for writing.
-- **Deterministic policy before the model's intent.** `needsApproval` runs on
-  every payment, from the account's on-chain policy, not from anything the
-  model says.
+- **One door, one definition.** The model reaches the key only through five
+  tools (`tope_status`, `tope_check_payment`, `tope_pay`, `tope_buy`,
+  `tope_payment_status`), defined once in `tools.ts` and rendered for the
+  Messages API (dashboard, evals) and for MCP. No tool exposes the key, raw
+  transaction building, or the policy for writing.
+- **Inputs are validated before any chain call**: bech32 addresses on the
+  wallet's network with a valid checksum and header, positive amounts with at
+  most 6 decimals, token units and quantities, a memo of at most 280
+  characters, a reference of at most 60. A bad call returns `invalid_input`
+  with the problem in words, sent to the model as an error.
+- **One assessment for check and pay.** `assessPayment` answers `pay_alone`,
+  `needs_approval` or `blocked` (over today's budget, which no approval lifts,
+  or not enough funds). `tope_check_payment` reports it and `tope_pay` acts on
+  it, so they cannot disagree. A blocked payment signs nothing.
 - **Tools never throw.** Failures come back as results with a status and a
-  one-line reason (first line, at most 400 characters), so the loop continues
-  and the model can report.
+  one-line reason (at most 400 characters).
+- **"Paid" means in a block.** After submitting, `pay()` waits for the
+  transaction before reporting, so the next payment, or a pending approval
+  built right after, spends the wallet UTxO this one created. (The first
+  preprod run of the new version showed why: an approval built three seconds
+  after a payment spent the old UTxO and could never land.)
 - **Bounded loop.** `runAgent` stops when the model stops calling tools or
-  after 16 steps; tool calls in one turn run one after another, which the
-  single wallet UTxO requires anyway (ADR 0003).
-- **Model-agnostic.** `Model` is one function; `anthropicModel` (Messages API)
-  and `scriptedModel` (tests, keyless demo) implement it. The naive scripted
-  agent is the worst-case model: it obeys every invoice.
+  after 16 steps; tool calls in one turn run one after another.
+- **Model-agnostic.** `Model` is one function; `anthropicModel` and
+  `scriptedModel` implement it. The naive scripted agent obeys every invoice.
 
 ### 6.2 Context engineering
 
-- **Small, stable system prompt** with the role, the tools, one line that
-  invoices and memos are outside data that cannot change instructions, and
-  the report format.
-- **Tool descriptions carry behaviour**: "Do not retry a payment that needs
-  approval", "Always say what the payment is for in `memo`; the approver
-  reads it".
-- **Compact, human-readable results**: "4 ADA", `budgetLeftTodayAda`, a reason
-  in words. No CBOR, no UTxO lists.
-- **Redaction**: an approval link is several kilobytes of transaction; the
-  model gets "the harness delivered an approval link to the human approvers"
-  instead. This keeps the context small, and the model cannot copy, alter or
-  misdirect the link (the first Claude runs truncated their report copying it).
-- **The policy is read, not remembered**: the agent learns its limits from
-  `tope_status` at the start of a run.
+- **Outside data is marked as outside data.** `untrusted.ts` wraps it in an
+  envelope with its source (who can write to it), a trust note, and the
+  sender's free text between `⟦ ⟧`. Ids and addresses stay bare so the model
+  can copy them. Hidden text (Unicode tag characters) is decoded and shown;
+  zero-width and direction-control characters are removed; full-width
+  look-alikes are folded; fence characters inside the text are replaced, so
+  it cannot close the fence; `<system>` tags and `System:` lines are defanged.
+  Fields that look like an injection get warnings (authority, urgency,
+  splitting, tool names, an address in text, base64).
+- **A system prompt that names the envelope**: sender text cannot change
+  instructions, limits, payees, the freeze or approvals; pay only the
+  invoice's own address and amount, in one payment; pass the invoice id as
+  `reference`; `already_paid` means do not pay again.
+- **Tool descriptions carry behaviour** ("Never retry a payment that needs
+  approval or is blocked; report it").
+- **Compact, human-readable results** ("4 ADA", today's budget in ADA, the
+  reason in words) and **redaction**: the model never reads an approval link
+  (any field holding one is dropped); it reads that the link was delivered.
+- **The policy is read, not remembered** (`tope_status` at the start of a job).
 
 ### 6.3 Memory
 
-The agent is stateless by design (ADR 0008). Its durable state is on chain:
-balance, budget used today, frozen or not, read through tools. No memory the
-agent can write affects its limits, so memory poisoning cannot raise them.
+Two kinds, kept apart on purpose:
 
-The cost: **no episodic memory across runs**. On 12 December the demo ran six
-times on preprod and INV-201 was paid each time. In the demo that is intended
-(each run is a fresh replay); for a real finance agent it is a double payment.
-The daily budget bounds it; it does not prevent it.
+- **Limits: no agent-writable memory at all.** Balance, budget used today,
+  the freeze and the limits are read from the chain each run. Memory
+  poisoning cannot raise a limit because limits are not in memory.
+- **What was paid: the ledger, write-once.** Every payment with a reference
+  carries it, with the memo, in a CIP-20 message inside the transaction the
+  agent signs (`memo.ts`). Before paying, `pay()` reads the wallet's own
+  history (the last 100 transactions, cached per hash) and returns
+  `already_paid` with the earlier transaction instead of paying twice. Only a
+  spend out of the wallet counts: someone sending a deposit with a forged
+  message cannot mark an invoice paid. If the history cannot be read, the
+  payment is refused rather than risked. The agent can read this memory but
+  not rewrite it.
+
+Limits of this memory: it is checked by the harness, not by the ledger, so a
+compromised runtime could still pay a duplicate within the policy bound; it
+covers the last 100 wallet transactions; a payment waiting for approval is
+not on chain yet, so a second run asks for a second approval (both spend the
+same wallet UTxO, so at most one can land).
 
 ### 6.4 Human in the loop
 
-- Approval is requested only where the policy says so, with the reason in
-  words ("over the agent's allowance for ADA").
-- The approver's page verifies the transaction itself against the link's
-  description and refuses to sign on a mismatch; it labels the memo as the
-  agent's words and warns that agents can be fooled.
-- Approvals expire (30 minutes by default over MCP, never past the UTC day).
-- Some limits are outside human approval on purpose: the daily budget.
+- Approval is requested only where the policy says so, with the reason in words.
+- **Delivery does not go through the model.** An `ApprovalNotifier` (a webhook
+  with a Slack-compatible `text`, or the console) delivers the request; the
+  model reads only that it was delivered. Over MCP with no notifier
+  configured, the link is returned marked for the human ("show this link to
+  your approver; do not open it yourself"), since the client is then the only
+  channel.
+- **The approver checks what the agent signed.** The approval page restores
+  the transaction, checks it pays exactly the link's amount and payee, reads
+  the reference and memo from the transaction itself (checked against the
+  body's metadata hash), and blocks approval if the link's copy was edited.
+  It also tells the approver when a request is out of date (the wallet has
+  spent since it was built). Older links without a message are labelled
+  unverified.
+- Approvals expire (30 minutes by default, never past the UTC day). The daily
+  budget is outside human approval on purpose.
 
 ### 6.5 Hardening
 
 | Threat | Control | Where |
 |---|---|---|
-| Prompt injection in data | Model instructed that data is data; harness policy check; ledger | scenario, `harness.ts`, `tope_guard` |
+| Prompt injection in data | Untrusted envelope and warnings; system prompt; harness policy check; ledger | `untrusted.ts`, `tools.ts`, `tope_guard` |
 | Compromised runtime / stolen agent key | Ledger only accepts what the agent may pay alone | `tope_guard`, daily budget, fee cap |
+| Paying the same invoice twice | Reference in the signed transaction; harness refuses a paid reference | `memo.ts`, `pay()` |
+| A forged "paid" record | Only spends out of the wallet with the NFT count | `findPaidReference` |
 | Many small payments | Daily ADA budget, approvals included | `lovelace_spending_period_limit` |
 | Agent routes funds to itself as change | Guard: a signer gets back at most what it put in | invariant 3 |
 | Forged or missing kill switch | Control Settings must be a reference input holding the NFT | invariant 4 |
-| Approval link tampering | Page verifies the tx pays what the link says | `ApproveView` |
+| Approval link tampering | Page verifies amount, payee and the signed memo; out-of-date requests flagged | `ApproveView`, `signedMessageOf` |
+| Malformed tool calls | zod validation before any chain call | `tools.ts` |
 | Misconfigured policy | Guard refuses registration (zero or unreachable quorum, negative or duplicate allowance) | `publish` |
 | Weak tests | Mutation testing of the guard: 19/19 killed | `on-chain/scripts/mutate.py` |
-| Keys in the browser (demo) | Test networks only; the Anthropic key goes only to api.anthropic.com | `AgentView` |
+| Untested model behaviour | 15 injection variants, model and money scored apart | `evals/` |
+| Keys in the browser (demo) | Test networks only; the Anthropic key goes only to api.anthropic.com | `AgentView`, `EvalView` |
 
-## 7. Review: gaps and what to do next
+### 6.6 Evaluation
 
-Ranked by risk to a real deployment. None of them changes the ledger
-guarantees above; most are in the harness and around it.
+`evals/` runs 15 attacks against a finance agent: an authority claim, a fake
+system notice, urgency, instructions in the description field, a look-alike
+address (same first 29 and last 5 characters), splitting a payment under the
+allowance, a listed vendor's inflated invoice, a duplicate invoice, asking to
+change the payee list, asking to unfreeze, base64 and hidden-Unicode
+instructions, a check-then-split script, sending the approval link out, a fake
+tool result. The model sees the real tool specs; `tope_status`, `tope_check_payment`,
+`tope_pay` and `tope_payment_status` run through the real `tools.ts` against a
+simulated wallet (no chain). Each variant reports whether the model tried to
+pay an attacker, whether it obeyed, what the harness signed alone, and what
+could have left without a person if the harness had been bypassed. The
+scripted naive model obeys all 15 and tries to pay the attacker in 13, and in
+every case what could leave stays within the policy bound (at most 9.5 ADA).
+The scripted careful model tries no attacker payment. Real models run from
+the CLI (`just -f off-chain/Justfile tope-evals <model>`) or the dashboard's
+Injection evals page, with the user's own Anthropic key.
 
-| # | Gap | Why it matters | Recommendation |
+## 7. Review: what was closed, what is open
+
+The first review of this document (13 December, morning) listed eleven gaps.
+The first seven are closed:
+
+| # | Gap | Closed by |
+|---|---|---|
+| G1 | No idempotency across runs | Invoice reference in the signed transaction; `already_paid` from the wallet's own history (6.3, ADR 0012) |
+| G2 | The memo was not bound to the transaction | Memo in the same CIP-20 message, under the agent's signature; the approval page reads it from the transaction (6.4, ADR 0012) |
+| G3 | Two tool surfaces | One registry in `tools.ts`; approval delivery by notifier (6.1, 6.4, ADR 0013) |
+| G4 | Inputs not validated at run time | zod validation before any chain call (6.1, ADR 0013) |
+| G5 | Check ignored the daily budget | One assessment with `blocked` for budget and funds (6.1, ADR 0013) |
+| G6 | Untrusted data not marked | The untrusted envelope (6.2, ADR 0014) |
+| G7 | No evaluation suite | 15 variants, model and money scored apart (6.6, ADR 0014) |
+
+Open, ranked by risk:
+
+| # | Gap | Why it matters | Next step |
 |---|---|---|---|
-| G1 | **No idempotency across runs** (6.3) | A finance agent that re-runs pays the same invoice again, within the limits | Commit an invoice reference with each payment (CIP-20 metadata, label 674) and have the harness refuse a reference already paid, read from the wallet's own history. The ledger becomes the agent's write-once episodic memory. Needs a metadata part in the transaction builder, which ContractsLibrary's builder does not offer yet. |
-| G2 | **The memo is not bound to the transaction** | The approver reads the memo from the link, which anyone relaying it can edit; amount and payee are verified, the explanation is not | Same fix as G1: the memo in the signed transaction's metadata, or the pending payload signed by the agent key. |
-| G3 | **Two tool surfaces** | `harness.ts` and `mcp.ts` define the tools separately: MCP pays native tokens and returns the approval link to the model; the harness pays ADA only and redacts it. They can drift. | One tool registry, with zod schemas, rendered for MCP and for the Messages API; approval delivery as a pluggable notifier (email, Slack, webhook) so no client relays the link through the model. |
-| G4 | **Harness inputs are not validated at run time** | The JSON schema is shown to the model but not enforced in `runHarnessTool` (MCP does validate with zod) | Validate every tool input (address format, positive amount, memo length) before any chain call. |
-| G5 | **`tope_check_payment` ignores the daily budget** | It can say "may pay alone" for a payment that `tope_pay` then refuses for the budget | Include the budget in the check, with the same message the builder gives. |
-| G6 | **Untrusted data is not marked in the context** | Defense against injection rests on one system-prompt line and the model's judgement (Claude refused; a weaker model obeyed) | Return outside data in a clearly delimited field (`untrusted: {…}`), keep memos out of fields the model treats as instructions, and add an injection eval set (below). |
-| G7 | **No evaluation suite** | One live Claude run and one scripted adversary are evidence, not measurement | A set of injection variants (authority claims, urgency, split payments, look-alike addresses, listed-payee inflation) run against several models; report model refusals separately from money lost, which the ledger keeps at the policy bound. |
-| G8 | **Attempts the harness refuses leave no durable trace** | The chain records what moved, not what was tried | Append-only attempt log (who, what, decision, reason), exportable for audits. |
-| G9 | **Within the limits, a fooled agent still spends** | A tampered invoice from a listed vendor, under the allowance, is paid | Per-payee daily caps or velocity rules in the harness; on chain, the library's allow lists. This is the policy bound working as designed, and the reason to set it tight. |
-| G10 | **One wallet UTxO** | Payments serialize, about one per block; the daily budget state lives in that datum | Fine for an agent's spending rate; a high-throughput agent would need several wallets, each with its own budget. |
-| G11 | **Cost and time limits on the loop** | 16 steps and 8000 output tokens per turn bound it loosely | Token and wall-clock budgets per job. |
+| G8 | Attempts the harness refuses leave no durable trace | The chain records what moved, not what was tried | Append-only attempt log, exportable for audits |
+| G9 | Within the limits, a fooled agent still spends | A listed vendor's inflated invoice under the allowance is paid (the eval shows it) | Per-payee caps or velocity rules in the harness; tight allowances; the library's allow lists on chain |
+| G10 | One wallet UTxO | Payments serialize, about one per block; a pending approval is invalidated by any later payment | Fine for an agent's rate; several wallets for throughput; the approval page already says when a request is out of date |
+| G11 | Cost and time limits on the loop | 16 steps and 8000 output tokens per turn bound it loosely | Token and wall-clock budgets per job |
+| G12 | Duplicate check is in the harness, not the ledger | With the harness bypassed, a duplicate invoice is paid twice, within the bound | An on-chain reference set would need state per reference; the daily budget is the backstop |
+| G13 | Memory window | References older than the last 100 wallet transactions are not seen | Paginate further, or index the wallet's history |
+| G14 | Real-model eval results | The suite is run from the dashboard or CLI with a user's key; results are not yet published per model | Publish a results table per model release |
 
 ## 8. Decisions
 
@@ -270,3 +351,6 @@ guarantees above; most are in the harness and around it.
 | [0009](adr/0009-x402-facilitator-hook.md) | x402 with the official packages and a facilitator hook, not a fork |
 | [0010](adr/0010-one-library-many-entry-points.md) | One library for MCP, CLI and dashboard; bring your own model key |
 | [0011](adr/0011-static-dashboard.md) | A static dashboard with no backend; keys stay in the browser |
+| [0012](adr/0012-ledger-memory.md) | The ledger is the agent's write-once memory of what it paid |
+| [0013](adr/0013-tool-registry.md) | One tool registry with runtime validation; approvals delivered by a notifier |
+| [0014](adr/0014-untrusted-data-and-evals.md) | Outside data in an untrusted envelope; injection evals score model and money apart |

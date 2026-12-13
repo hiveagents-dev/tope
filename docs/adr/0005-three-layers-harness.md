@@ -23,8 +23,8 @@ alone; the devnet test runs it and the ledger refuses.
 
 ## Consequences
 
-- The tool surface is the attack surface: four tools in the dashboard, five
-  over MCP; none writes policy or exposes the key.
+- The tool surface is the attack surface: five tools, the same on every
+  surface since ADR 0013; none writes policy or exposes the key.
 - The loop is bounded (16 steps) and runs tool calls one after another.
 - The model is pluggable (`Model` is one function): Claude through the
   Messages API, a scripted model for tests and a naive adversary that obeys

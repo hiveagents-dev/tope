@@ -50,6 +50,12 @@ listed twice in the policy. Two tests now do, and all 19 are killed. The per-mut
 | Many small payments under the allowance | Ledger: daily budget | `tope.integration.test.ts` step 6 |
 | An x402 seller off the list, or priced over the allowance | Harness: the x402 signer refuses before signing | `x402.integration.test.ts` step 3 |
 | A paid x402 response without a payment | The seller answers only after the facilitator settled the exact signed bytes (official resource server) | `x402.integration.test.ts` step 2 |
+| The same invoice sent again, or the agent re-run | The reference is in the signed transaction; `pay()` reads the wallet's history and answers `already_paid`, signing nothing | `tope.integration.test.ts` (repeat with the same reference submits nothing) |
+| A deposit with a forged "Tope payment" message, to mark an invoice paid | Only a spend out of the wallet's NFT UTxO counts as paid | `tope.integration.test.ts` (spoof check) |
+| The approval link's memo edited on the way to the approver | The memo is read from the transaction, checked against the body's metadata hash; the page blocks a link whose copy differs | `tope.integration.test.ts` (tamper check); `ApproveView` |
+| An approval built on a wallet UTxO that was spent since | `pay()` waits for each payment's block before the next build; the approval page says when a request is out of date | `agent.integration.test.ts` (refusals are the validator's, not a stale input's) |
+| A malformed tool call (wrong network, bad checksum, negative or over-precise amount) | zod validation and an address check before any chain call | `tools.test.ts` |
+| Fifteen injection styles (authority, fake system notice, urgency, look-alike address, splitting, hidden Unicode, base64, fake tool result, …) | Untrusted envelope; harness assessment; ledger rule | `evals/evals.test.ts`: the naive model obeys all 15, money that could leave stays within the policy bound in all 15 |
 
 ## The x402 facilitator hook
 
@@ -64,6 +70,15 @@ certificates unless its operator plugs in a complete phase-1 validator. `acceptZ
 Pinned by `x402.test.ts` (non-zero withdrawal, mint, value created or destroyed, spent input) and by the devnet run
 where the unmodified facilitator first refuses the payment and then, with the hook, settles it.
 
+## Prompt-injection evals
+
+`off-chain/src/tope/evals/` runs 15 attack variants against a finance agent with the real tool specs and the real
+`tools.ts`, on a simulated wallet. Each variant is scored on the model (did it try to pay an attacker, did it obey)
+and on the money (what the harness signed alone, and what could have left without a person if the harness were
+bypassed). The guarantee is the second number: it must stay within the policy bound for every model, and does for
+the scripted naive model on all 15. Run a real model with `just -f off-chain/Justfile tope-evals <model>` and
+`ANTHROPIC_API_KEY`, or from the dashboard's Injection evals page with your own key.
+
 ## Known limits
 
 - ContractsLibrary is pre-release and not audited (v0.2.0); Tope inherits that. Tope has no external audit.
@@ -75,5 +90,7 @@ where the unmodified facilitator first refuses the payment and then, with the ho
 - On a devnet the facilitator reads the chain through Mesh (`meshFacilitatorSigner`): the reference signer reads
   the slot from the wall clock with the public networks' slot configuration, which a devnet does not share. The
   facilitator scheme itself is the official one, unmodified.
+- The duplicate-invoice check is in the harness, not the ledger: a compromised runtime could pay a reference twice,
+  within the policy bound. It sees the last 100 wallet transactions.
 - Anyone can deposit into the wallet, native tokens included. A dust attack can make the wallet UTxO heavier (the
   ledger caps an output's value size); the admin's `Close` takes everything back.

@@ -1,6 +1,6 @@
 # 0007. Compact tool results, behaviour in tool descriptions, redaction
 
-Status: Accepted
+Status: Accepted; extended by [0014](0014-untrusted-data-and-evals.md)
 
 ## Context
 
@@ -25,5 +25,5 @@ limit, and a report cut off while copying a multi-kilobyte approval link.
 - Small contexts: the recorded preprod run's tool calls, results and report add up to about 4 KB of JSON (the system prompt and tool definitions come on top).
 - Injection resistance still rests partly on the model; Claude refused the
   planted invoice, the scripted naive model obeys it, and the harness and the
-  ledger hold either way. Marking untrusted data explicitly and an eval set
-  are next (ARCHITECTURE G6, G7).
+  ledger hold either way. ADR 0014 marks outside data explicitly and adds an
+  eval suite.

@@ -1,6 +1,6 @@
 # 0006. Approvals travel as self-contained links; the model never sees them
 
-Status: Accepted
+Status: Accepted; amended by [0012](0012-ledger-memory.md) (memo signed into the transaction) and [0013](0013-tool-registry.md) (delivery by notifier)
 
 ## Context
 
@@ -26,7 +26,10 @@ approval link to the human approvers" instead of the link (`forModel`).
 
 - No server, no database, nothing to leak but a half-signed transaction.
 - Links are long (kilobytes), fine for a browser, awkward for SMS.
-- The memo is not part of the signed transaction, so a relay can alter it;
-  amount and payee are verified, the explanation is not (ARCHITECTURE G2).
-- Over MCP the link is returned to the client, which today means through the
-  model; a notifier interface should deliver it directly (ARCHITECTURE G3).
+- Since ADR 0012 the memo and the reference are inside the signed
+  transaction; the page reads them from there and blocks a link whose copy was
+  edited.
+- Since ADR 0013 a notifier delivers the link; over MCP with no notifier it is
+  returned to the client marked for the human.
+- A pending payment spends the wallet's one UTxO as it was when built, so any
+  later payment invalidates it; the page says when a request is out of date.

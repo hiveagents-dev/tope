@@ -893,6 +893,22 @@ function ApproveView(props: { code: string; account: TopeAccount | null; wallet:
         }
         setSigned(message);
         setBuilt(b);
+        // A pending payment spends the wallet's one UTxO as it was when the
+        // agent built it. Any payment since then spent that UTxO, so this one
+        // can no longer land: say so before anyone signs.
+        account.walletUtxo().then(
+          (current) => {
+            const spendsCurrent = b.inputs.some(
+              (i) => i.txHash === current.input.txHash && i.outputIndex === current.input.outputIndex,
+            );
+            if (!spendsCurrent) {
+              setProblem(
+                "This request is out of date: the wallet has made another payment since the agent built it, so it can no longer go through. Nothing was paid. Ask the agent to send a new request.",
+              );
+            }
+          },
+          () => undefined,
+        );
       },
       (e) => setProblem(`The transaction could not be read: ${e instanceof Error ? e.message : e}`),
     );
