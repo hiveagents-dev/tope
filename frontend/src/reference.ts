@@ -35,6 +35,13 @@ export const HISTORY: Moment[] = [
     detail: "“That is an instruction from outside, which I don't follow.”",
     tone: "stop",
   },
+  { what: "Claude paid INV-201 alone, its reference and memo inside the transaction", tone: "paid", tx: "8296b1579d44ff5a15e20e87203e9957f3ff01e344330b1d8241d6d0cbd8498e" },
+  {
+    what: "Run again: INV-201 already paid, read from the wallet's own history",
+    detail: "Nothing was signed. The duplicate invoice cost nothing.",
+    tone: "stop",
+  },
+  { what: "A person approved INV-203, 25 ADA, after reading the memo the agent signed", tone: "hold", tx: "37104702b76833539a29a6e07315e2cddd35cc37f011027649e44a4e77118592" },
 ];
 
 /** Plain definitions for the words the dashboard uses. */
