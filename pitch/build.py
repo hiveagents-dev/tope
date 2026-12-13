@@ -28,7 +28,7 @@ if facts:
         for label, value in facts["identifiers"]
     )
     demo = "".join(
-        f"<li><strong>{html.escape(d['what'])}</strong> <span class='mono muted'>{html.escape(short(d['tx'], 8))}</span></li>"
+        f"<li><strong>{html.escape(d['what'])}</strong> <span class='mono muted'>{html.escape(short(d['tx'], 8)) if d.get('tx') else 'no transaction'}</span></li>"
         for d in facts["demo"]
     )
     live = f"""

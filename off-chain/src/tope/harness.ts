@@ -16,7 +16,8 @@ import {
 //   1. the model, which decides what to do and can be fooled;
 //   2. this harness, which gives it tools, checks each payment against the
 //      account's policy before signing, turns what the agent may not pay alone
-//      into an approval request for people, and records every attempt;
+//      into an approval request for people, and reports every attempt as an
+//      event (the run's transcript; nothing is kept after the run);
 //   3. the ledger: the wallet's scripts (tope_guard, the daily budget, the fee
 //      cap) run on every payment, and refuse it whatever layers 1 and 2 did.
 //
